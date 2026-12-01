@@ -9,6 +9,7 @@ import { useStockList } from "../../stock/stock-1/hooks/useStockList";
 import { StockListTree } from "../../stock/stock-1/components/StockListTree";
 import { StockListSidebar } from "../../stock/stock-1/components/StockListSidebar";
 import { ProductsPageHeader } from "./components/ProductsPageHeader";
+import { StockMovementPanel } from "./components/StockMovementPanel";
 import { ProductsStockTable, ProductsRateTable, groupRowsByVariant, groupNonSerialRows } from "./components";
 import {
  downloadRateListExcel,
@@ -49,6 +50,9 @@ export default function ProductsPage() {
  // Serial rows: cost / sale price can be corrected inline by users who can edit purchases.
  const { can } = usePermissionsContext();
  const canEditSerialPrices = can("purchase.edit");
+ // Stock in / out covers past sales, which need report access.
+ const canViewStockMovement = can("report.view");
+ const [stockMovementRefresh, setStockMovementRefresh] = useState(0);
  const [productHistoryOpen, setProductHistoryOpen] = useState(false);
  const [productHistorySerial, setProductHistorySerial] = useState("");
 
@@ -193,6 +197,7 @@ export default function ProductsPage() {
  async (purchaseId: string, itemId: string, quantity: number) => {
  const res = await stockViewApi.updateItemQuantity(purchaseId, itemId, quantity);
  if (!res.success) throw new Error(res.message || "Failed to update quantity");
+ setStockMovementRefresh((n) => n + 1);
  await refetchStockView();
  },
  [refetchStockView]
@@ -477,6 +482,15 @@ export default function ProductsPage() {
   nonSerialStockValue={stockValue.nonSerial}
   stockValueCurrency={stockValue.currency}
   />
+
+  {activeTab === "products" && canViewStockMovement && (
+  <StockMovementPanel
+  locationId={locationId}
+  locationName={locationOptions.find((l) => l._id === locationId)?.name}
+  productType={productTypeFilter}
+  refreshKey={stockMovementRefresh}
+  />
+  )}
 
   <div ref={tableScrollRef} className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
   {activeTab === "sold" && (
