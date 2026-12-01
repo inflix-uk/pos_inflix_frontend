@@ -144,7 +144,45 @@ export interface SalesTypeaheadParams {
  includeNonSerial?: boolean;
 }
 
+/** One side (in or out) of GET /api/purchases/stock-movement. Values are at cost. */
+export interface StockMovementSide {
+ quantity: number;
+ value: number;
+ sources: Record<string, { quantity: number; value: number }>;
+}
+
+export interface StockMovement {
+ from: string;
+ to: string;
+ stockIn: StockMovementSide;
+ stockOut: StockMovementSide;
+ unitsWithoutCost: number;
+ currency: string;
+}
+
 export const stockViewApi = {
+ /** Stock in / out between two dates (inclusive, London time) */
+ getStockMovement: async (params: {
+  from: string;
+  to: string;
+  locationId?: string;
+  productType?: "all" | "serial" | "non-serial";
+ }): Promise<ApiResponse<StockMovement>> => {
+  try {
+   const qs = new URLSearchParams({ from: params.from, to: params.to });
+   if (params.locationId) qs.set("locationId", params.locationId);
+   if (params.productType) qs.set("productType", params.productType);
+   const response = await fetch(`${API_BASE_URL}/purchases/stock-movement?${qs.toString()}`, {
+    method: "GET",
+    headers: getAuthHeaders(),
+   });
+   return await response.json();
+  } catch (error) {
+   console.error("Error fetching stock movement:", error);
+   return { success: false, message: "Failed to load stock in / out" };
+  }
+ },
+
  /** Server-side typeahead for /create-sales item search. Returns flat rows (one per IMEI / one per non-serial item). */
  salesTypeahead: async (
   params: SalesTypeaheadParams
