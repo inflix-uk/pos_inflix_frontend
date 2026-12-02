@@ -113,6 +113,9 @@ export default function ProductHistoryPage() {
    <div>
    <p className="text-xs @[640px]:text-sm font-medium text-gray-500 uppercase tracking-wider">Serial / IMEI</p>
    <p className="text-base @[640px]:text-lg @[768px]:text-xl font-mono font-bold text-gray-900 mt-1">{history.serialNumber}</p>
+   {history.searchedAs && (
+   <p className="text-xs text-amber-700 mt-1">Scanned as <span className="font-mono">{history.searchedAs}</span>. Check this PC&apos;s keyboard layout is English.</p>
+   )}
    <p className="text-xs @[640px]:text-sm text-gray-600 mt-1.5 @[640px]:mt-2">{itemLabel}</p>
    </div>
    <span
