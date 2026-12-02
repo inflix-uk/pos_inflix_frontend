@@ -383,6 +383,10 @@ export async function buildA4InvoicePdfUrl(
       variantAttributeSlugsOrderBySku
     );
   }
+  if (settings.notesTerms.a4InvoiceTemplate === "compact") {
+    const { buildCompactInvoicePdf } = await import("./compactInvoicePrint");
+    return buildCompactInvoicePdf(sale, settings, location, variantAttributeSlugsOrderBySku);
+  }
   return buildInvoicePdf(sale, settings, location, variantAttributeSlugsOrderBySku);
 }
 
@@ -2277,3 +2281,6 @@ export async function printReceipt80mm(sale: SaleForPrint): Promise<void> {
     setTimeout(() => URL.revokeObjectURL(url), 5000);
   }
 }
+
+// Shared with the compact A4 layout (compactInvoicePrint.ts) so both describe items the same way.
+export { formatDateShort, getLocationHeaderLines, invoiceItemsSummaryLine, invoiceSerialDetailLine };

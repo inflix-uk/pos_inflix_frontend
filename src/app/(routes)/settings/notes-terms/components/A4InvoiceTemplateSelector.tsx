@@ -35,7 +35,7 @@ export function A4InvoiceTemplateSelector({
     ))}
    </select>
    <p className="mt-2 flex items-start gap-2 text-xs text-gray-600">
-    {value === "dispatch" ? (
+    {value !== "business" ? (
      <FileStack className="mt-0.5 h-3.5 w-3.5 shrink-0 text-orange-600" aria-hidden />
     ) : (
      <Briefcase className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-600" aria-hidden />
