@@ -144,6 +144,9 @@ export function ProductHistoryModal({
    <div>
    <p className="text-xs font-medium text-gray-500 uppercase tracking-wider">Serial / IMEI</p>
    <p className="text-lg font-mono font-bold text-gray-900 mt-0.5">{history.serialNumber}</p>
+   {history.searchedAs && (
+   <p className="text-xs text-amber-700 mt-0.5">Scanned as <span className="font-mono">{history.searchedAs}</span>. Check this PC&apos;s keyboard layout is English.</p>
+   )}
    <p className="text-sm text-gray-600 mt-1">{productName}</p>
    </div>
    <div className="flex items-center gap-2">
