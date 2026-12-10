@@ -1,15 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import nodemailer from "nodemailer";
+import { tenantIdFromRequest, tenantHeaders } from "@/lib/tenantFromRequest";
 
 export const runtime = "nodejs";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
 
-async function verifyBearer(authHeader: string | null): Promise<boolean> {
+async function verifyBearer(authHeader: string | null, tenantId?: string): Promise<boolean> {
   if (!authHeader?.startsWith("Bearer ")) return false;
   try {
+    // Tell the backend which shop this is; without it the token is checked against the wrong DB.
     const res = await fetch(`${API_BASE}/api/auth/me`, {
-      headers: { Authorization: authHeader },
+      headers: { Authorization: authHeader, ...tenantHeaders(tenantId) },
       cache: "no-store",
     });
     return res.ok;
@@ -30,7 +32,7 @@ function smtpConfig() {
 }
 
 export async function POST(req: NextRequest) {
-  const ok = await verifyBearer(req.headers.get("authorization"));
+  const ok = await verifyBearer(req.headers.get("authorization"), tenantIdFromRequest(req));
   if (!ok) {
     return NextResponse.json({ success: false, message: "Unauthorized" }, { status: 401 });
   }
