@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { sendTestEmail, type SmtpSettings } from "@/lib/smtpMail";
+import { tenantIdFromRequest, tenantHeaders } from "@/lib/tenantFromRequest";
 
 export const runtime = "nodejs";
 
@@ -18,28 +19,8 @@ type TestBody = {
   replyToName?: string;
 };
 
-function tenantIdFromRequest(req: NextRequest): string | undefined {
-  const host = (
-    req.headers.get("x-forwarded-host") ||
-    req.headers.get("host") ||
-    ""
-  )
-    .split(":")[0]
-    .toLowerCase();
-  if (host.endsWith(".inflix.uk")) {
-    const sub = host.slice(0, -".inflix.uk".length);
-    if (sub && !["www", "api", "platform"].includes(sub)) return sub;
-  }
-  return undefined;
-}
-
 function backendHeaders(auth: string, tenantId?: string): Record<string, string> {
-  const headers: Record<string, string> = { Authorization: auth };
-  if (tenantId) {
-    headers["X-Tenant-Id"] = tenantId;
-    headers["Origin"] = `https://${tenantId}.inflix.uk`;
-  }
-  return headers;
+  return { Authorization: auth, ...tenantHeaders(tenantId) };
 }
 
 async function verifyAuth(auth: string, tenantId?: string): Promise<boolean> {

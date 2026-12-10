@@ -20,6 +20,21 @@ const LoginPage = () => {
     password: "",
     general: "",
   });
+  // Set when this subdomain is not a registered shop (backend answers 404 TENANT_NOT_FOUND).
+  const [shopNotFound, setShopNotFound] = useState("");
+
+  useEffect(() => {
+    const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
+    fetch(`${API_BASE}/api/shop`)
+      .then(async (res) => {
+        if (res.status !== 404) return;
+        const data = await res.json().catch(() => null);
+        if (data?.code === "TENANT_NOT_FOUND") {
+          setShopNotFound(`There is no shop at ${window.location.hostname}. Check the web address.`);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value, type, checked } = e.target;
@@ -183,9 +198,9 @@ const LoginPage = () => {
           <div className="bg-white rounded-lg shadow-sm p-8">
             <form onSubmit={handleSubmit} className="space-y-6">
               {/* General Error */}
-              {errors.general && (
+              {(shopNotFound || errors.general) && (
                 <div className="bg-red-50 border border-red-200 text-red-600 px-4 py-3 rounded-lg text-sm">
-                  {errors.general}
+                  {shopNotFound || errors.general}
                 </div>
               )}
 
@@ -283,7 +298,7 @@ const LoginPage = () => {
               {/* Submit Button */}
               <button
                 type="submit"
-                disabled={isLoading}
+                disabled={isLoading || !!shopNotFound}
                 className="w-full bg-orange-500 hover:bg-orange-600 text-white font-medium py-3 px-4 rounded-lg transition-colors duration-200 flex items-center justify-center disabled:opacity-70 disabled:cursor-not-allowed"
               >
                 {isLoading ? (
