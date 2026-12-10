@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Eye, EyeOff, Mail, Lock, Loader2 } from "lucide-react";
+import ShopUnavailable from "@/components/ShopUnavailable";
 import { startPosShift } from "@/lib/posShift";
 
 const LoginPage = () => {
@@ -20,18 +21,17 @@ const LoginPage = () => {
     password: "",
     general: "",
   });
-  // Set when this subdomain is not a registered shop (backend answers 404 TENANT_NOT_FOUND).
-  const [shopNotFound, setShopNotFound] = useState("");
+  // Set when this subdomain is not a live shop: unknown (404 TENANT_NOT_FOUND) or suspended.
+  // The login form is replaced by a contact page; everything else behaves as before.
+  const [shopIssue, setShopIssue] = useState<null | "not_found" | "suspended">(null);
 
   useEffect(() => {
     const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
     fetch(`${API_BASE}/api/shop`)
       .then(async (res) => {
-        if (res.status !== 404) return;
         const data = await res.json().catch(() => null);
-        if (data?.code === "TENANT_NOT_FOUND") {
-          setShopNotFound(`There is no shop at ${window.location.hostname}. Check the web address.`);
-        }
+        if (res.status === 404 && data?.code === "TENANT_NOT_FOUND") setShopIssue("not_found");
+        else if (res.ok && data?.data?.status === "suspended") setShopIssue("suspended");
       })
       .catch(() => {});
   }, []);
@@ -171,6 +171,10 @@ const LoginPage = () => {
       {/* Right Side - Login Form */}
       <div className="w-full lg:w-1/2 flex items-center justify-center p-8">
         <div className="w-full max-w-md">
+          {shopIssue ? (
+            <ShopUnavailable kind={shopIssue} />
+          ) : (
+          <>
           {/* Logo */}
           <div className="text-center mb-8">
             <div className="inline-flex items-center justify-center w-16 h-16 bg-orange-500 rounded-2xl mb-4">
@@ -198,9 +202,9 @@ const LoginPage = () => {
           <div className="bg-white rounded-lg shadow-sm p-8">
             <form onSubmit={handleSubmit} className="space-y-6">
               {/* General Error */}
-              {(shopNotFound || errors.general) && (
+              {errors.general && (
                 <div className="bg-red-50 border border-red-200 text-red-600 px-4 py-3 rounded-lg text-sm">
-                  {shopNotFound || errors.general}
+                  {errors.general}
                 </div>
               )}
 
@@ -298,7 +302,7 @@ const LoginPage = () => {
               {/* Submit Button */}
               <button
                 type="submit"
-                disabled={isLoading || !!shopNotFound}
+                disabled={isLoading}
                 className="w-full bg-orange-500 hover:bg-orange-600 text-white font-medium py-3 px-4 rounded-lg transition-colors duration-200 flex items-center justify-center disabled:opacity-70 disabled:cursor-not-allowed"
               >
                 {isLoading ? (
@@ -322,6 +326,9 @@ const LoginPage = () => {
               Sign in as Customer &rarr;
             </a>
           </div>
+
+          </>
+          )}
 
           {/* Footer */}
           <p className="mt-6 text-center text-xs text-gray-400">
