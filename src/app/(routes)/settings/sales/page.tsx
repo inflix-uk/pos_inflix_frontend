@@ -8,6 +8,7 @@ import {
  getGeneralSettings,
  updateSalesAutoSelectAccount,
  updateSalesMode,
+ updateSalesHideSuppliers,
  type GeneralSettingsData,
 } from "./service/generalSettingsApi";
 import { customerApi } from "../../peoples/customers/service/customerApi";
@@ -43,6 +44,8 @@ export default function SalesSettingsPage() {
  const [defaultAccountName, setDefaultAccountName] = useState<string | null>(null);
  const [retailModeEnabled, setRetailModeEnabled] = useState(false);
  const [salesModeSaving, setSalesModeSaving] = useState(false);
+ const [hideSuppliers, setHideSuppliers] = useState(false);
+ const [hideSuppliersSaving, setHideSuppliersSaving] = useState(false);
 
  const [accounts, setAccounts] = useState<AccountOption[]>([]);
  const [accountsLoading, setAccountsLoading] = useState(false);
@@ -57,9 +60,10 @@ export default function SalesSettingsPage() {
  if (res.success && res.data) {
   setSettings(res.data);
   setEnabled(res.data.salesAutoSelectAccountEnabled);
-  setDefaultAccountId(res.data.defaultSalesAccountId ?? null);
+  setDefaultAccountId(res.data.defaultAccount ? res.data.defaultSalesAccountId ?? null : null);
   setDefaultAccountName(res.data.defaultAccount?.name ?? null);
   setRetailModeEnabled(res.data.retailModeEnabled ?? false);
+  setHideSuppliers(res.data.salesHideSuppliers ?? false);
  }
  })
  .finally(() => setLoading(false));
@@ -70,7 +74,9 @@ export default function SalesSettingsPage() {
  setAccountsLoading(true);
  Promise.all([
  customerApi.getAll({ status: "active", limit: 500, sortBy: "newest" }).then((r) => (r.success && Array.isArray(r.data) ? (r.data as Customer[]) : [])),
- supplierApi.getSuppliers({ isActive: true, limit: 500 }).then((r) => (r.success && Array.isArray(r.data) ? (r.data as Supplier[]) : [])),
+ hideSuppliers
+  ? Promise.resolve([] as Supplier[])
+  : supplierApi.getSuppliers({ isActive: true, limit: 500 }).then((r) => (r.success && Array.isArray(r.data) ? (r.data as Supplier[]) : [])),
  ])
  .then(([customers, suppliers]) =>
  setAccounts(
@@ -79,7 +85,7 @@ export default function SalesSettingsPage() {
  )
  .catch(() => setAccounts([]))
  .finally(() => setAccountsLoading(false));
- }, [canView, accountDropdownOpen]);
+ }, [canView, accountDropdownOpen, hideSuppliers]);
 
  const filteredAccounts = useMemo(
  () => (accountSearch.trim() === "" ? accounts : accounts.filter((a) => searchable(a, accountSearch.trim()))),
@@ -160,6 +166,30 @@ export default function SalesSettingsPage() {
  setMessage({ type: "error", text: "Failed to update sales mode." });
  } finally {
  setSalesModeSaving(false);
+ }
+ };
+
+ const handleHideSuppliersToggle = async (value: boolean) => {
+ if (!canManage) return;
+ setHideSuppliersSaving(true);
+ setMessage(null);
+ try {
+ const res = await updateSalesHideSuppliers({ salesHideSuppliers: value });
+ if (res.success && res.data) {
+ setHideSuppliers(res.data.salesHideSuppliers ?? false);
+ setSettings(res.data);
+ // A supplier default is dropped from the response while suppliers are hidden.
+ setDefaultAccountId(res.data.defaultAccount ? res.data.defaultSalesAccountId ?? null : null);
+ setDefaultAccountName(res.data.defaultAccount?.name ?? null);
+ setMessage({ type: "success", text: value ? "Suppliers hidden from Create Sales." : "Suppliers shown in Create Sales." });
+ setTimeout(() => setMessage(null), 3000);
+ } else {
+ setMessage({ type: "error", text: res.message || "Failed to update supplier visibility." });
+ }
+ } catch {
+ setMessage({ type: "error", text: "Failed to update supplier visibility." });
+ } finally {
+ setHideSuppliersSaving(false);
  }
  };
 
@@ -249,6 +279,39 @@ export default function SalesSettingsPage() {
  </div>
  )}
 
+ {canManage && (
+ <div className="max-w-xl bg-white rounded-lg shadow-sm border border-gray-200 p-6 mb-6">
+ <div className="flex items-center justify-between gap-4">
+  <div>
+  <h2 className="text-lg font-medium text-gray-800">Hide suppliers from Create Sales</h2>
+  <p className="text-sm text-gray-500 mt-1">
+  When on, only customers appear in the Create Sales account list. Suppliers can still be used for purchases.
+  </p>
+  </div>
+  <div className="flex items-center gap-3">
+  {hideSuppliersSaving && <span className="text-sm text-gray-500">Saving…</span>}
+  <button
+  type="button"
+  role="switch"
+  aria-checked={hideSuppliers}
+  aria-label="Hide suppliers from Create Sales"
+  disabled={loading || hideSuppliersSaving}
+  onClick={() => handleHideSuppliersToggle(!hideSuppliers)}
+  className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus:outline-none focus:ring-2 focus:ring-orange-500 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed ${
+   hideSuppliers ? "bg-orange-500" : "bg-gray-200"
+  }`}
+  >
+  <span
+   className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition ${
+   hideSuppliers ? "translate-x-5" : "translate-x-1"
+   }`}
+  />
+  </button>
+  </div>
+ </div>
+ </div>
+ )}
+
  <div className="max-w-xl bg-white rounded-lg shadow-sm border border-gray-200 p-6">
  <h2 className="text-lg font-medium text-gray-800 mb-4">Default Sales Account auto-select</h2>
 
@@ -304,7 +367,7 @@ export default function SalesSettingsPage() {
    className="w-full flex items-center justify-between gap-2 px-4 py-3 min-h-[44px] rounded-lg border border-gray-300 bg-white text-left text-gray-900 disabled:opacity-60 disabled:cursor-not-allowed focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
   >
    <span className="truncate">
-   {defaultAccountName || "Select customer or supplier…"}
+   {defaultAccountName || (hideSuppliers ? "Select customer…" : "Select customer or supplier…")}
    </span>
    <ChevronDown className={`h-5 w-5 text-gray-400 flex-shrink-0 ${accountDropdownOpen ? "rotate-180" : ""}`} />
   </button>
