@@ -13,6 +13,8 @@ export interface GeneralSettingsData {
  defaultSalesAccountId: string | null;
  defaultAccount?: { _id: string; name: string };
  retailModeEnabled?: boolean;
+ /** When true, suppliers are not offered as accounts on Create Sales. */
+ salesHideSuppliers?: boolean;
  allowNegativeStock?: boolean;
  /** When false, a sale never adds the account's balance or spends its store credit. */
  accountBalanceAtCheckoutEnabled?: boolean;
@@ -57,6 +59,21 @@ export async function updateSalesMode(body: {
  message?: string;
 }> {
  const res = await fetch(`${API_URL}/api/settings/general/sales-mode`, {
+  method: "PUT",
+  headers: getAuthHeaders(),
+  body: JSON.stringify(body),
+ });
+ return res.json();
+}
+
+export async function updateSalesHideSuppliers(body: {
+ salesHideSuppliers: boolean;
+}): Promise<{
+ success: boolean;
+ data?: GeneralSettingsData;
+ message?: string;
+}> {
+ const res = await fetch(`${API_URL}/api/settings/general/sales-hide-suppliers`, {
   method: "PUT",
   headers: getAuthHeaders(),
   body: JSON.stringify(body),

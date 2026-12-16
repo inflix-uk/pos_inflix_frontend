@@ -536,9 +536,10 @@ const Page = () => {
  if (!hasUrlAccount) {
   if (setRes.data.salesAutoSelectAccountEnabled && setRes.data.defaultSalesAccountId) {
   const id = setRes.data.defaultSalesAccountId;
+  const hideSuppliers = setRes.data.salesHideSuppliers === true;
   const [custSettled, supSettled] = await Promise.allSettled([
   customerApi.getById(id),
-  supplierApi.getSupplier(id),
+  hideSuppliers ? Promise.resolve(null) : supplierApi.getSupplier(id),
   ]);
   if (cancelled) return;
   const cust = custSettled.status === "fulfilled" && custSettled.value?.success && custSettled.value?.data ? custSettled.value.data : null;
@@ -564,9 +565,12 @@ const Page = () => {
  let cancelled = false;
  (async () => {
   try {
+   // Suppliers can be hidden from Create Sales in Settings > Sales.
+   const settingsRes = await getGeneralSettings().catch(() => null);
+   const hideSuppliers = settingsRes?.data?.salesHideSuppliers === true;
    const [custRes, supRes] = await Promise.allSettled([
     customerApi.getById(id),
-    supplierApi.getSupplier(id),
+    hideSuppliers ? Promise.resolve(null) : supplierApi.getSupplier(id),
    ]);
    if (cancelled) return;
    const cust =

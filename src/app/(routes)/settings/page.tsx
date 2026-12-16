@@ -49,7 +49,7 @@ const allSettingsItems: SettingsItem[] = [
  },
  {
  title: "Sales",
- description: "Default sales account and Create Sales auto-select",
+ description: "Default sales account, auto-select, and hiding suppliers on Create Sales",
  icon: ShoppingCart,
  path: "/settings/sales",
  color: "bg-emerald-100 text-emerald-600",
