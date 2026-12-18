@@ -102,12 +102,10 @@ function slugCoveredByColumns(slug: string, columnSlugs: string[]): boolean {
  return cols.has(key);
 }
 
-/** Primary label for non-serial rows (name/barcode/attributes — not section category alone). */
+/** Primary label for non-serial rows (name/attributes — not section category alone). Barcode has its own column. */
 function getNonSerialProductLabel(row: StockViewRow, columnSlugs: string[]): string {
  const name = (row.name || "").trim();
  if (name) return name;
- const barcode = (row.barcode || "").trim();
- if (barcode) return barcode;
 
  const parts: string[] = [];
  for (const slug of STANDARD_ATTRIBUTE_SLUGS) {
@@ -203,6 +201,7 @@ export function ProductsStockTable({
  const colCount =
  (showNameColumn ? 1 : 0) +
  (isSerial ? 1 : 0) + /* SID */
+ (isNonSerial ? 1 : 0) + /* Barcode */
  (showQtyColumn ? 1 : 0) +
  dynamicVariantSlugs.length +
  (showImeiColumn ? 1 : 0) +
@@ -219,6 +218,7 @@ export function ProductsStockTable({
   {showNameColumn && (
   <th className={thClass}>{isNonSerial ? "Product" : "Category"}</th>
   )}
+  {isNonSerial && <th className={thClass}>Barcode</th>}
   {showQtyColumn && <th className={thClass}>Qty</th>}
   {dynamicVariantSlugs.map((slug) => (
   <th key={slug} className={thClass}>
@@ -518,6 +518,9 @@ function ProductsStockTableRow({
   displayName
   )}
  </td>
+ )}
+ {isNonSerial && (
+ <td className={`${tdClass} font-mono text-xs`}>{(row.barcode || "").trim() || "—"}</td>
  )}
  {showQtyColumn && (
  <td className={tdClass}>
