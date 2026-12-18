@@ -8,7 +8,7 @@ import {
  type PurchaseItemRaw,
 } from "@/app/(routes)/stock/view/services/stockViewApi";
 import { onInventoryEvent } from "@/lib/inventoryEvents";
-import { formatProductName } from "@/lib/formatProductName";
+import { formatProductName, splitBarcodeFromName } from "@/lib/formatProductName";
 import { salesApi } from "../service/salesApi";
 
 /** Product shape compatible with products-context for POS grid */
@@ -213,7 +213,11 @@ function rowToProduct(row: FlattenRow): InventoryProductForSales {
    : parts.length > 0
     ? parts.join(" ")
     : "Product";
- const name = formatProductName(rawName) || "PRODUCT";
+ // A barcode typed/scanned into the purchase Name field is for scanning only: keep it as the
+ // barcode (so scans still find the item) but do not show it as part of the name.
+ const split = splitBarcodeFromName(rawName);
+ const name = formatProductName(split.name) || "PRODUCT";
+ const barcode = row.barcode || split.barcode;
  const symbol = row.currency === "GBP" ? "£" : row.currency === "USD" ? "£" : row.currency ? `${row.currency} ` : "£";
  const price = `${symbol}${Number(row.salePrice).toFixed(2)}`;
 
@@ -229,7 +233,7 @@ function rowToProduct(row: FlattenRow): InventoryProductForSales {
   icon: Package,
   iconColor: "text-orange-600",
   serialNumber: row.imei !== "-" ? row.imei : undefined,
-  barcode: row.barcode,
+  barcode,
   grade: row.grade || undefined,
   colour: row.colour || undefined,
   brandModel: row.brandModel || undefined,
@@ -259,7 +263,10 @@ function readProductCache(key: string): InventoryProductForSales[] {
   if (!raw) return [];
   const parsed = JSON.parse(raw) as InventoryProductForSales[];
   if (!Array.isArray(parsed)) return [];
-  return parsed.map((p) => ({ ...p, name: formatProductName(p.name) || p.name }));
+  return parsed.map((p) => {
+   const split = splitBarcodeFromName(p.name);
+   return { ...p, name: formatProductName(split.name) || p.name, barcode: p.barcode || split.barcode };
+  });
  } catch { return []; }
 }
 

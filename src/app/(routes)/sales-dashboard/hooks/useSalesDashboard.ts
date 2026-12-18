@@ -4,6 +4,7 @@ import { useState, useCallback, useMemo, useEffect, useRef } from "react";
 import { useProducts } from "@/lib/products-context";
 import type { CartLineItem, POSProduct, PaymentMethod } from "../types";
 import { salesApi } from "../service/salesApi";
+import { splitBarcodeFromName } from "@/lib/formatProductName";
 import { printInvoiceA4 } from "@/lib/invoicePrint";
 import { openCashDrawer } from "@/services/printService";
 import { useCartTaxConfig } from "../components/CartTaxSlotContext";
@@ -279,7 +280,13 @@ export const useSalesDashboard = (options?: {
   return ["all", ...Array.from(set).sort()];
  }, [posProducts, categoriesOverride]);
 
- const addToCart = useCallback((product: POSProduct, qty = 1, opts?: { skipSoldCheck?: boolean }): boolean => {
+ const addToCart = useCallback((rawProduct: POSProduct, qty = 1, opts?: { skipSoldCheck?: boolean }): boolean => {
+  // Barcodes scanned into a purchase's Name field are for scanning only: keep them off the cart/invoice name.
+  const nameSplit = splitBarcodeFromName(rawProduct.name);
+  const product: POSProduct =
+   nameSplit.barcode
+    ? { ...rawProduct, name: nameSplit.name, barcode: rawProduct.barcode || nameSplit.barcode }
+    : rawProduct;
   if (!opts?.skipSoldCheck && product.serialNumber && Object.keys(soldInfoMap).length > 0) {
    const info = soldInfoMap[(product.serialNumber as string).trim()];
    if (info) {
@@ -874,16 +881,17 @@ export const useSalesDashboard = (options?: {
        : undefined;
      const rawVv = (p as { variantValues?: { slug?: string; value?: string }[] }).variantValues;
      const variantValues = Array.isArray(rawVv) ? rawVv : undefined;
+     const split = splitBarcodeFromName(p.name);
      const posProduct: POSProduct = {
       sku: p.sku,
-      name: p.name,
+      name: split.name,
       category: categoryName,
       brand: "",
       price: `£${Number(p.sellingPrice ?? 0).toFixed(2)}`,
       unit: p.unit || "piece",
       qty: Number(p.quantity ?? 0),
       iconColor: "text-orange-600",
-      barcode: p.barcode,
+      barcode: p.barcode || split.barcode,
       ...(categoryId ? { categoryId } : {}),
       ...(variantValues?.length ? { variantValues } : {}),
      };
