@@ -41,6 +41,8 @@ import { buildRepairLabelPngForDymoAgent } from "./repairLabelCanvasPng";
 import type { RepairLabelTextFieldId, RepairTicketFontSizeKey, SalesReceiptFontSizeKey } from "./receiptPrintLayout";
 
 import { API_BASE_URL } from "./apiBase";
+import type { SaleVatSnapshot, VatScheme } from "./saleVat";
+import { resolveVatNumber, vatInvoiceView, vatReceiptView } from "./vatInvoice";
 
 const API_BASE = typeof window !== "undefined" ? API_BASE_URL : "";
 
@@ -143,6 +145,8 @@ export interface SaleForPrint {
     colour?: string;
     brandModel?: string;
     capacity?: string;
+    vatScheme?: VatScheme;
+    vatRate?: number;
   }>;
   subtotal: number;
   tax: number;
@@ -162,6 +166,8 @@ export interface SaleForPrint {
   taxName?: string;
   taxRate?: number;
   taxType?: "percentage" | "flat" | "fixed" | "";
+  /** Set when the sale was made with VAT worked out; see vatInvoice.ts for what is printed. */
+  vat?: SaleVatSnapshot;
 }
 
 /** Tax line label on PDFs — uses sale snapshot when present, else Settings default. */
@@ -193,6 +199,19 @@ export function mergeSaleTaxSnapshot(client: SaleForPrint, fromApi?: SaleForPrin
   if (!fromApi) return client;
   return {
     ...client,
+    // A VAT invoice always shows the saved sale, never figures still on the screen.
+    ...(fromApi.vat?.applied
+      ? {
+          vat: fromApi.vat,
+          items: fromApi.items,
+          subtotal: fromApi.subtotal,
+          tax: fromApi.tax,
+          discount: fromApi.discount,
+          discountType: fromApi.discountType,
+          discountValue: fromApi.discountValue,
+          total: fromApi.total,
+        }
+      : {}),
     taxName: fromApi.taxName ?? client.taxName,
     taxRate: fromApi.taxRate ?? client.taxRate,
     taxType: fromApi.taxType ?? client.taxType,
@@ -622,7 +641,12 @@ export async function buildInvoicePdf(
   location?: LocationForHeader | null,
   variantAttributeSlugsOrderBySku: Record<string, string[]> = {}
 ): Promise<string> {
-  const io = mergeInvoicePdfPrintOptions(settings.notesTerms.invoicePdfPrint);
+  const vatView = vatInvoiceView(sale, resolveVatNumber(location, settings.about));
+  const io = {
+    ...mergeInvoicePdfPrintOptions(settings.notesTerms.invoicePdfPrint),
+    // A VAT invoice has to show these whatever the layout settings say.
+    ...(vatView ? { showBillTo: true, showItemsSummary: true, showInvoiceSummary: true } : {}),
+  };
   const doc = new jsPDF({ unit: "mm", format: "a4" });
   const pageW = 210;
   const left = io.marginMm;
@@ -634,6 +658,9 @@ export async function buildInvoicePdf(
   const headerAddressLines = location
     ? getLocationHeaderLines(location)
     : (settings.about.companyAddress || "").split("\n").filter(Boolean);
+  const showsHeaderName = !(io.showLogo && settings.about.logo) && io.showCompanyName;
+  if (vatView && !showsHeaderName) headerAddressLines.unshift(headerName);
+  if (vatView?.vatNumber) headerAddressLines.push(`VAT no. ${vatView.vatNumber}`);
 
   const docTitleY = io.marginMm + 4;
   let logoRendered = false;
@@ -676,7 +703,7 @@ export async function buildInvoicePdf(
 
   doc.setFontSize(io.fontDocTitlePt);
   doc.setFont("helvetica", "bold");
-  const docTitleText = settings.about.invoicePdfTitle || "Dispatch Note";
+  const docTitleText = vatView?.title || settings.about.invoicePdfTitle || "Dispatch Note";
   doc.text(docTitleText, right, docTitleY, { align: "right" });
   const titleWidth = doc.getTextWidth(docTitleText);
   doc.setDrawColor(40, 40, 40);
@@ -688,7 +715,7 @@ export async function buildInvoicePdf(
   doc.setFont("helvetica", "normal");
   doc.setTextColor(110, 110, 110);
   doc.text(`Ref: ${sale.reference}`, right, docTitleY + 6, { align: "right" });
-  doc.text(`Date: ${formatDate(sale.createdAt)}`, right, docTitleY + 11, { align: "right" });
+  doc.text(`${vatView?.isVatInvoice ? "Date / tax point" : "Date"}: ${formatDate(sale.createdAt)}`, right, docTitleY + 11, { align: "right" });
   doc.setTextColor(0, 0, 0);
   const invoiceQrPayload = String(sale.reference || "").trim() || String(sale._id || "");
   const invoiceQrMm = io.invoiceReferenceQrSizeMm;
@@ -743,8 +770,9 @@ export async function buildInvoicePdf(
     }
   }
 
-  const colQty = left + 118;
-  const colUnit = left + 132;
+  const colQty = left + (vatView ? 100 : 118);
+  const colUnit = left + (vatView ? 110 : 132);
+  const colVat = left + 134;
   if (io.showItemsSummary) {
     doc.setFont("helvetica", "bold");
     doc.setFontSize(io.fontSectionHeadingPt);
@@ -757,6 +785,7 @@ export async function buildInvoicePdf(
     doc.text("Item", left + 8, y);
     doc.text("Qty", colQty, y);
     doc.text("Unit price", colUnit, y);
+    if (vatView) doc.text("VAT", colVat, y);
     doc.text("Amount", right, y, { align: "right" });
     doc.setTextColor(0, 0, 0);
     y += 3;
@@ -775,13 +804,15 @@ export async function buildInvoicePdf(
         doc.addPage();
         y = 20;
       }
-      const lineTotal = item.price * item.quantity;
+      const vatLine = vatView?.lines[idx];
+      const lineTotal = vatLine ? vatLine.amount : item.price * item.quantity;
       const slugOrder = item.sku ? variantAttributeSlugsOrderBySku[item.sku] : undefined;
-      const line = invoiceItemsSummaryLine(item, slugOrder).slice(0, 58);
+      const line = invoiceItemsSummaryLine(item, slugOrder).slice(0, vatView ? 48 : 58);
       doc.text(String(idx + 1), left, y);
       doc.text(line, left + 8, y);
       doc.text(String(item.quantity), colQty, y);
-      doc.text(formatMoney(item.price), colUnit, y);
+      doc.text(formatMoney(vatLine ? vatLine.unit : item.price), colUnit, y);
+      if (vatLine) doc.text(vatLine.rate, colVat, y);
       doc.text(formatMoney(lineTotal), right, y, { align: "right" });
       y += itemRowStep;
     });
@@ -797,9 +828,9 @@ export async function buildInvoicePdf(
     const grandTotalFontPt = Math.min(io.fontSectionHeadingPt + 4, 18);
     doc.setFontSize(grandTotalFontPt);
     const totalQty = sale.items.reduce((s, i) => s + i.quantity, 0);
-    doc.text("Grand total", left, y);
+    doc.text(vatView ? vatView.subtotalLabel : "Grand total", left, y);
     doc.text(String(totalQty), colQty, y);
-    doc.text(formatMoney(sale.subtotal), right, y, { align: "right" });
+    doc.text(formatMoney(vatView ? vatView.subtotal : sale.subtotal), right, y, { align: "right" });
     y += grandTotalFontPt * 0.6 + 4;
     doc.setFont("helvetica", "normal");
   }
@@ -912,7 +943,7 @@ export async function buildInvoicePdf(
     doc.setLineWidth(0.2);
     y += 7;
     let rowNum = 0;
-    sale.items.forEach((item) => {
+    sale.items.forEach((item, itemIdx) => {
       if (!item.serialNumbers || item.serialNumbers.length === 0) return;
       const slugOrder = item.sku ? variantAttributeSlugsOrderBySku[item.sku] : undefined;
       item.serialNumbers.forEach((serial) => {
@@ -925,7 +956,7 @@ export async function buildInvoicePdf(
         doc.text(String(rowNum), left, y);
         doc.text(String(serial).slice(0, 18), colSerial, y);
         doc.text(itemText, colSerialItem, y);
-        doc.text(formatMoney(item.price), right, y, { align: "right" });
+        doc.text(formatMoney(vatView ? vatView.lines[itemIdx].unit : item.price), right, y, { align: "right" });
         y += 6;
       });
     });
@@ -933,7 +964,7 @@ export async function buildInvoicePdf(
   }
 
   if (io.showInvoiceSummary) {
-    if (y > 265) {
+    if (y > (vatView ? 225 : 265)) {
       doc.addPage();
       y = 20;
     }
@@ -950,7 +981,17 @@ export async function buildInvoicePdf(
     doc.setFont("helvetica", "normal");
     doc.setFontSize(io.fontBodyPt);
     const discountAmt = Number(sale.discount) || 0;
-    if (discountAmt > 0) {
+    if (vatView) {
+      const vatRows = [{ label: vatView.subtotalLabel, value: vatView.subtotal }, ...vatView.rows];
+      vatRows.forEach(({ label, value }) => {
+        doc.setTextColor(110, 110, 110);
+        doc.text(`${label}:`, left, y);
+        doc.setTextColor(0, 0, 0);
+        doc.text(formatMoney(value), right, y, { align: "right" });
+        y += 6;
+      });
+      y += 2;
+    } else if (discountAmt > 0) {
       doc.setTextColor(110, 110, 110);
       doc.text("Subtotal:", left, y);
       doc.setTextColor(0, 0, 0);
@@ -975,11 +1016,16 @@ export async function buildInvoicePdf(
     doc.setFont("helvetica", "bold");
     const invoiceTotalFontPt = Math.min(io.fontSectionHeadingPt + 4, 18);
     doc.setFontSize(invoiceTotalFontPt);
-    doc.text("Invoice Total:", left, y);
-    doc.text(formatMoney(sale.total - discountAmt), right, y, { align: "right" });
+    doc.text(vatView ? `${vatView.totalLabel}:` : "Invoice Total:", left, y);
+    doc.text(formatMoney(vatView ? vatView.total : sale.total - discountAmt), right, y, { align: "right" });
     doc.setFont("helvetica", "normal");
     doc.setFontSize(io.fontBodyPt);
     y += invoiceTotalFontPt * 0.6 + 6;
+    vatView?.notes.forEach((note) => {
+      const noteLines: string[] = doc.splitTextToSize(note, textBlockW);
+      doc.text(noteLines, left, y);
+      y += noteLines.length * 5 + 2;
+    });
   }
 
   y += 6;
@@ -1046,6 +1092,7 @@ export async function buildReceipt80mmPdf(
   const doc = new jsPDF({ unit: "mm", format: [width, 297], hotfixes: ["px_scaling"] });
   let y = 10;
   const center = width / 2;
+  const vatView = vatReceiptView(sale, resolveVatNumber(location, settings.about));
 
   const headerName = location?.name ?? settings.about.appName ?? "Company";
   const postalLines = location ? getLocationPostalLinesOnly(location) : [];
@@ -1232,7 +1279,7 @@ export async function buildReceipt80mmPdf(
       case "items": {
         drawDividerBeforeItems();
         if (!ro.showLineItems) break;
-        sale.items.forEach((item) => {
+        sale.items.forEach((item, idx) => {
           ensurePage();
           const slugOrder = item.sku ? variantAttributeSlugsOrderBySku[item.sku] : undefined;
           const categoryName = item.sku ? categoryNameBySku[item.sku] : undefined;
@@ -1253,7 +1300,9 @@ export async function buildReceipt80mmPdf(
             doc.setFontSize(sfp("items_qty_price"));
           }
           doc.setFontSize(sfp("items_qty_price"));
-          doc.text(`${item.quantity} x ${formatMoney(item.price)} = ${formatMoney(item.price * item.quantity)}`, pad, y);
+          const unit = vatView ? vatView.lines[idx].unit : item.price;
+          const amount = vatView ? vatView.lines[idx].amount : item.price * item.quantity;
+          doc.text(`${item.quantity} x ${formatMoney(unit)} = ${formatMoney(amount)}`, pad, y);
           y += 5;
         });
         break;
@@ -1269,7 +1318,7 @@ export async function buildReceipt80mmPdf(
         if (receiptDiscountAmt > 0) {
           doc.setFont("helvetica", "normal");
           doc.text("Subtotal:", pad, y);
-          doc.text(formatMoney(sale.subtotal), width - pad, y, { align: "right" });
+          doc.text(formatMoney(vatView ? vatView.subtotal : sale.subtotal), width - pad, y, { align: "right" });
           y += 5;
           const lbl =
             sale.discountType === "percent" && sale.discountValue
@@ -1284,6 +1333,21 @@ export async function buildReceipt80mmPdf(
         doc.text(formatMoney(sale.total - receiptDiscountAmt), width - pad, y, { align: "right" });
         y += 6;
         doc.setFont("helvetica", "normal");
+        if (vatView) {
+          doc.setFontSize(8);
+          vatView.rows.forEach(({ label, value }) => {
+            ensurePage();
+            doc.text(label, pad, y);
+            doc.text(value, width - pad, y, { align: "right" });
+            y += 4;
+          });
+          [...vatView.notes, ...(vatView.vatNumber ? [`VAT no. ${vatView.vatNumber}`] : [])].forEach((note) => {
+            ensurePage();
+            doc.text(note, pad, y);
+            y += 4;
+          });
+          y += 2;
+        }
 
         /* ── Payment breakdown ── */
         const hasPayments =
@@ -2248,7 +2312,7 @@ export async function printReceipt80mm(sale: SaleForPrint): Promise<void> {
     })),
   ]);
   const url = await buildReceipt80mmPdf(
-    sale,
+    context.sale?.vat?.applied ? mergeSaleTaxSnapshot(sale, context.sale) : sale,
     settings,
     context.location,
     context.variantAttributeSlugsOrderBySku ?? {},

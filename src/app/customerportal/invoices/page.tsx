@@ -14,6 +14,7 @@ import {
   type InvoiceSettings,
   type LocationForHeader,
 } from "@/lib/invoicePrint";
+import type { VatScheme } from "@/lib/saleVat";
 import { mergeReceiptPrinterSalesPrintOptions } from "@/lib/receiptPrinterPrintOptions";
 import { mergeReceiptPrinterRepairPrintOptions } from "@/lib/receiptPrinterPrintOptions";
 import { mergeRepairLabelPrintSettings } from "@/lib/repairLabelPrintConfig";
@@ -156,7 +157,12 @@ export default function CustomerPortalInvoices() {
           colour: (item.colour as string) || "",
           brandModel: (item.brandModel as string) || "",
           capacity: (item.capacity as string) || "",
+          vatScheme: item.vatScheme as VatScheme | undefined,
+          vatRate: item.vatRate as number | undefined,
         })),
+        vat: sale.vat,
+        discountType: sale.discountType,
+        discountValue: sale.discountValue,
         subtotal: Number(sale.subtotal) || 0,
         tax: Number(sale.tax) || 0,
         taxName: sale.taxName ? String(sale.taxName) : undefined,

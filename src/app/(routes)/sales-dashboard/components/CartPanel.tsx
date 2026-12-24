@@ -8,6 +8,46 @@ import { HelpTip } from "@/components/HelpTip";
 import { useCartTaxSlot } from "./CartTaxSlotContext";
 import { VatBadge, VatBadges } from "@/components/VatBadge";
 import { useCartTaxLabels } from "../hooks/useCartTaxLabels";
+import { VAT_TREATMENT_OPTIONS, vatTreatmentLabel, type VatTreatment } from "@/lib/saleVat";
+
+/** VAT on the cart; only passed when the shop charges VAT on sales. */
+export interface CartVat {
+ pricesInclude: boolean;
+ /** More than one when a line mixes units bought under different tax options. */
+ treatmentsFor: (item: CartLineItem) => VatTreatment[];
+ marginAllowedFor: (item: CartLineItem) => boolean;
+ onChange: (lineIndex: number, treatment: VatTreatment) => void;
+}
+
+const VatSelect: React.FC<{ item: CartLineItem; lineIndex: number; vat: CartVat; className?: string }> = ({
+ item,
+ lineIndex,
+ vat,
+ className = "",
+}) => {
+ const treatments = vat.treatmentsFor(item);
+ const marginAllowed = vat.marginAllowedFor(item);
+ const value = treatments.length === 1 ? vatTreatmentLabel(treatments[0]) : "";
+ return (
+ <select
+ value={value}
+ onChange={(e) => {
+  const picked = VAT_TREATMENT_OPTIONS.find((t) => vatTreatmentLabel(t) === e.target.value);
+  if (picked) vat.onChange(lineIndex, picked);
+ }}
+ aria-label={`VAT for ${item.name}`}
+ title={marginAllowed ? "VAT on this item" : "Bought with VAT, so it can't be sold on the margin scheme"}
+ className={`rounded border border-sky-200 bg-sky-50 px-1 py-0.5 text-[11px] font-semibold text-sky-900 focus:outline-none focus:ring-2 focus:ring-blue-500/40 ${className}`}
+ >
+ {treatments.length > 1 && <option value="">Mixed VAT</option>}
+ {VAT_TREATMENT_OPTIONS.map((t) => (
+  <option key={vatTreatmentLabel(t)} value={vatTreatmentLabel(t)} disabled={t.scheme === "margin" && !marginAllowed}>
+  {t.scheme === "margin" ? "Margin scheme" : t.scheme === "exempt" ? "VAT exempt" : `VAT ${t.rate}%`}
+  </option>
+ ))}
+ </select>
+ );
+};
 
 interface CartPanelProps {
  title?: string;
@@ -38,6 +78,8 @@ interface CartPanelProps {
  prominentTotals?: boolean;
  /** Optional "Hold" action (save current cart as a draft). Renders DELETE | HOLD | PAY bar when set in prominent mode. */
  onHold?: () => void;
+ /** Set when the shop charges VAT on sales: shows a VAT choice per line and a VAT total. */
+ vat?: CartVat;
 }
 
 const parsePriceDisplay = (priceStr: string): string => {
@@ -186,6 +228,7 @@ const SummaryTableRow: React.FC<{
  accent?: "orange" | "blue";
  categoryVariantSlugOrderByCategoryId?: Record<string, string[]>;
  taxNames?: string[];
+ vat?: CartVat;
 }> = ({
  index,
  item,
@@ -196,6 +239,7 @@ const SummaryTableRow: React.FC<{
  accent = "blue",
  categoryVariantSlugOrderByCategoryId,
  taxNames = [],
+ vat,
 }) => {
  const slugOrder =
  item.categoryId && categoryVariantSlugOrderByCategoryId
@@ -245,7 +289,11 @@ const SummaryTableRow: React.FC<{
  <td className="py-1.5 px-2 text-slate-500 tabular-nums shrink-0">{index + 1}</td>
  <td className="py-1.5 pl-2 pr-1 min-w-[180px] font-medium text-slate-900">
  {itemsSummaryVariantDescription(item, slugOrder)}
- <VatBadges names={taxNames} className="ml-1.5 align-middle" />
+ {vat ? (
+  <VatSelect item={item} lineIndex={index} vat={vat} className="ml-1.5 align-middle" />
+ ) : (
+  <VatBadges names={taxNames} className="ml-1.5 align-middle" />
+ )}
  </td>
  <td className="py-1.5 px-2 text-right">
  {isSerialItem ? (
@@ -458,6 +506,8 @@ interface CartLineRowProps {
  formatMoney: (n: number) => string;
  currencySymbol: string;
  taxNames?: string[];
+ lineIndex: number;
+ vat?: CartVat;
 }
 
 const CartLineRow: React.FC<CartLineRowProps> = ({
@@ -470,6 +520,8 @@ const CartLineRow: React.FC<CartLineRowProps> = ({
  formatMoney,
  currencySymbol,
  taxNames = [],
+ lineIndex,
+ vat,
 }) => {
  const lineTotalClass = accent === "blue" ? "text-blue-600" : "text-orange-600";
  const [priceInput, setPriceInput] = useState(parsePriceDisplay(item.price));
@@ -508,7 +560,7 @@ const CartLineRow: React.FC<CartLineRowProps> = ({
   <p className="text-[11px] @[480px]/cp:text-xs font-medium text-gray-900 truncate min-w-0">
   {item.name}
   </p>
-  <VatBadges names={taxNames} className="mt-0.5" />
+  {vat ? <VatSelect item={item} lineIndex={lineIndex} vat={vat} className="mt-0.5" /> : <VatBadges names={taxNames} className="mt-0.5" />}
   </div>
   <div className="grid grid-cols-[minmax(0,1fr)_72px_80px_72px_28px] gap-1.5 items-center flex-shrink-0 min-w-0">
   <div className="min-w-0 flex items-center justify-start">
@@ -597,7 +649,7 @@ const CartLineRow: React.FC<CartLineRowProps> = ({
   <p className={`text-sm font-semibold text-gray-900 leading-tight ${collapsible ? "line-clamp-3 break-words" : ""}`}>
   {item.name}
   </p>
-  <VatBadges names={taxNames} />
+  {vat ? <VatSelect item={item} lineIndex={lineIndex} vat={vat} /> : <VatBadges names={taxNames} />}
   {item.serialNumbers && item.serialNumbers.length > 0 && (
   <span className={`font-mono text-sm font-semibold rounded-md px-2 py-1 break-all shrink-0 ${accent === "blue" ? "bg-blue-50 border border-blue-200 text-blue-900" : "bg-gray-100 border border-gray-200 text-gray-900"}`} title={item.serialNumbers.join(", ")}>
   {item.serialNumbers.length > 1 ? `${item.serialNumbers[0]} (+${item.serialNumbers.length - 1} more)` : item.serialNumbers[0]}
@@ -705,11 +757,13 @@ export const CartPanel: React.FC<CartPanelProps> = ({
  categoryVariantSlugOrderByCategoryId,
  prominentTotals = false,
  onHold,
+ vat,
 }) => {
  const taxSlot = useCartTaxSlot();
  const { taxNamesForLine, taxNameForSerial } = useCartTaxLabels(items);
  const { formatMoney, currencySymbol } = useAppCurrency();
  const canPay = items.length > 0 && !payDisabled;
+ const taxLabel = !vat ? "Tax" : vat.pricesInclude ? "Includes VAT" : "VAT";
  const isWholesale = accent === "blue";
  const accentClasses = isWholesale
  ? "bg-blue-600 hover:bg-blue-700 active:bg-blue-800"
@@ -786,6 +840,7 @@ export const CartPanel: React.FC<CartPanelProps> = ({
    accent={accent}
    categoryVariantSlugOrderByCategoryId={categoryVariantSlugOrderByCategoryId}
    taxNames={taxNamesForLine(item)}
+   vat={vat}
    />
    ))}
    </tbody>
@@ -850,6 +905,8 @@ export const CartPanel: React.FC<CartPanelProps> = ({
   formatMoney={formatMoney}
   currencySymbol={currencySymbol}
   taxNames={taxNamesForLine(item)}
+  lineIndex={index}
+  vat={vat}
   />
   ))}
   </ul>
@@ -871,7 +928,7 @@ export const CartPanel: React.FC<CartPanelProps> = ({
     <span className="text-sm @[480px]/cp:text-base @[768px]/cp:text-lg font-bold tabular-nums text-slate-900 text-right">{formatMoney(subtotal)}</span>
 
     <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Total Discount</span>
-    <span className="text-sm @[480px]/cp:text-base font-bold tabular-nums text-slate-900 text-right">{formatMoney(Math.max(0, subtotal - total + tax))}</span>
+    <span className="text-sm @[480px]/cp:text-base font-bold tabular-nums text-slate-900 text-right">{formatMoney(Math.max(0, subtotal - total + (vat?.pricesInclude ? 0 : tax)))}</span>
     <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Due</span>
     <span className={`text-sm @[480px]/cp:text-base @[768px]/cp:text-lg font-bold tabular-nums text-right ${total > 0 ? "text-red-600" : "text-slate-900"}`}>{formatMoney(total)}</span>
 
@@ -879,7 +936,7 @@ export const CartPanel: React.FC<CartPanelProps> = ({
     <>
      <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">&nbsp;</span>
      <span />
-     <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Tax</span>
+     <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">{taxLabel}</span>
      <span className="text-xs @[480px]/cp:text-sm font-semibold tabular-nums text-slate-700 text-right">{formatMoney(tax)}</span>
     </>
     )}
@@ -896,7 +953,7 @@ export const CartPanel: React.FC<CartPanelProps> = ({
    {taxSlot}
    {tax > 0 && (
    <div className="flex justify-between text-sm">
-    <span className="text-gray-600">Tax</span>
+    <span className="text-gray-600">{taxLabel}</span>
     <span className="font-medium">{formatMoney(tax)}</span>
    </div>
    )}

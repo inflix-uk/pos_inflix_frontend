@@ -5,6 +5,7 @@ import { jsPDF } from "jspdf";
 import QRCode from "qrcode";
 import { mergeBusinessInvoicePdfPrintOptions } from "./businessInvoicePdfPrintOptions";
 import type { BusinessInvoicePdfPrintOptions } from "./businessInvoicePdfPrintOptions";
+import { resolveVatNumber, vatInvoiceView } from "./vatInvoice";
 import {
   getInvoiceSettings,
   getSalePrintContext,
@@ -245,7 +246,14 @@ export async function buildBusinessInvoicePdf(
   location?: LocationForHeader | null,
   variantAttributeSlugsOrderBySku: Record<string, string[]> = {}
 ): Promise<string> {
-  const io = mergeBusinessInvoicePdfPrintOptions(settings.notesTerms.businessInvoicePdfPrint);
+  const vatView = vatInvoiceView(sale, resolveVatNumber(location, settings.about));
+  const io: BusinessInvoicePdfPrintOptions = {
+    ...mergeBusinessInvoicePdfPrintOptions(settings.notesTerms.businessInvoicePdfPrint),
+    // A VAT invoice has to show these whatever the layout settings say.
+    ...(vatView
+      ? { showBillTo: true, showCompanyName: true, showVatNumber: true, showItemsSummary: true, showInvoiceSummary: true }
+      : {}),
+  };
   const doc = new jsPDF({ unit: "mm", format: "a4" });
   const pageW = 210;
   const pageH = 297;
@@ -259,12 +267,13 @@ export async function buildBusinessInvoicePdf(
   const tradingName = location?.name?.trim() || companyName;
   const headerAddressLines = resolveHeaderAddressLines(location ?? null, settings.about);
   const legalSource = resolveRegistrationSource(settings.about, location);
+  if (vatView) legalSource.vatNumber = vatView.vatNumber || undefined;
   const legalLines = companyRegistrationLines(legalSource, io);
   const taxLine = taxForPrintLine(sale, settings.defaultTax);
   const taxAmount = resolveSaleTaxAmount(sale);
   /** Show VAT lines for 0% schemes (e.g. marginal VAT) when a tax category is on the sale. */
-  const showTaxBreakdown = io.showTax && (taxAmount > 0 || saleHasTaxSnapshot(sale));
-  const docTitle = io.documentTitle || "INVOICE";
+  const showTaxBreakdown = !vatView && io.showTax && (taxAmount > 0 || saleHasTaxSnapshot(sale));
+  const docTitle = vatView?.title || io.documentTitle || "INVOICE";
 
   // Top accent bar
   doc.setFillColor(SLATE.r, SLATE.g, SLATE.b);
@@ -374,7 +383,7 @@ export async function buildBusinessInvoicePdf(
   metaInnerY += 5.5;
   doc.setFont("helvetica", "normal");
   doc.setTextColor(MUTED.r, MUTED.g, MUTED.b);
-  doc.text("Date", metaBoxX + 4, metaInnerY);
+  doc.text(vatView?.isVatInvoice ? "Date / tax point" : "Date", metaBoxX + 4, metaInnerY);
   doc.setTextColor(40, 40, 40);
   doc.text(formatDate(saleInvoiceDisplayDate(sale)), metaBoxX + metaBoxW - 4, metaInnerY, {
     align: "right",
@@ -490,19 +499,20 @@ export async function buildBusinessInvoicePdf(
     const tableW = contentW;
     const colPad = 4;
     const colDesc = tableLeft + colPad;
-    const colQty = right - 58;
-    const colUnit = right - 36;
+    const colQty = right - (vatView ? 64 : 58);
+    const colUnit = right - (vatView ? 42 : 36);
+    const colVat = right - 26;
     const colAmt = right - 3;
     const descMaxW = colQty - colDesc - 6;
     const headerH = 8;
     const rowPadY = 2;
     const lineStep = 4.2;
 
-    if (showTaxBreakdown) {
+    if (showTaxBreakdown || vatView?.isVatInvoice) {
       doc.setFont("helvetica", "italic");
       doc.setFontSize(Math.max(io.fontTablePt - 1, 7));
       doc.setTextColor(MUTED.r, MUTED.g, MUTED.b);
-      doc.text("Prices exclude VAT.", colDesc, y);
+      doc.text(vatView?.notes.length ? "Prices exclude VAT, except margin scheme items." : "Prices exclude VAT.", colDesc, y);
       doc.setTextColor(0, 0, 0);
       doc.setFont("helvetica", "normal");
       y += 5;
@@ -513,13 +523,15 @@ export async function buildBusinessInvoicePdf(
       lines: ItemRowLine[];
       qty: string;
       unit: string;
+      vat: string;
       amount: string;
     };
 
     const rowHeight = (lineCount: number) => Math.max(lineCount * lineStep, 5) + rowPadY * 2;
 
     doc.setFont("helvetica", "normal");
-    const rowLayouts: ItemRowLayout[] = sale.items.map((item) => {
+    const rowLayouts: ItemRowLayout[] = sale.items.map((item, itemIdx) => {
+      const vatLine = vatView?.lines[itemIdx];
       const desc = invoiceItemDescriptionForPrint(item, variantAttributeSlugsOrderBySku);
       doc.setFontSize(io.fontBodyPt);
       const descLines: string[] = doc.splitTextToSize(desc, descMaxW);
@@ -532,8 +544,9 @@ export async function buildBusinessInvoicePdf(
           ...imeiLines.map((text) => ({ text, imei: true })),
         ],
         qty: String(item.quantity),
-        unit: formatMoney(item.price),
-        amount: formatMoney(item.price * item.quantity),
+        unit: formatMoney(vatLine ? vatLine.unit : item.price),
+        vat: vatLine?.rate ?? "",
+        amount: formatMoney(vatLine ? vatLine.amount : item.price * item.quantity),
       };
     });
 
@@ -548,6 +561,7 @@ export async function buildBusinessInvoicePdf(
       doc.text("Description", colDesc, headerBaseline);
       doc.text("Qty", colQty, headerBaseline, { align: "right" });
       doc.text("Unit price", colUnit, headerBaseline, { align: "right" });
+      if (vatView) doc.text("VAT", colVat, headerBaseline, { align: "right" });
       doc.text("Amount", colAmt, headerBaseline, { align: "right" });
       doc.setTextColor(0, 0, 0);
 
@@ -615,6 +629,7 @@ export async function buildBusinessInvoicePdf(
         if (start === 0) {
           doc.text(layout.qty, colQty, textY, { align: "right" });
           doc.text(layout.unit, colUnit, textY, { align: "right" });
+          if (layout.vat) doc.text(layout.vat, colVat, textY, { align: "right" });
           doc.text(layout.amount, colAmt, textY, { align: "right" });
         }
 
@@ -631,7 +646,45 @@ export async function buildBusinessInvoicePdf(
   }
 
   // —— Totals box ——
-  if (io.showInvoiceSummary) {
+  if (vatView) {
+    const boxW = 92;
+    const boxX = right - boxW;
+    const labelX = boxX + 4;
+    const valX = right - 4;
+    const vatRows = [{ label: vatView.subtotalLabel, value: vatView.subtotal }, ...vatView.rows];
+    const boxH = vatRows.length * 6.5 + 14;
+    y = ensureSpace(doc, y, boxH + 10, io.marginMm);
+    drawPanel(doc, boxX, y, boxW, boxH);
+    let ty = y + 6;
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(io.fontBodyPt);
+    vatRows.forEach(({ label, value }) => {
+      doc.setTextColor(MUTED.r, MUTED.g, MUTED.b);
+      doc.text(label, labelX, ty);
+      doc.setTextColor(0, 0, 0);
+      doc.text(formatMoney(value), valX, ty, { align: "right" });
+      ty += 6.5;
+    });
+    doc.setDrawColor(SLATE.r, SLATE.g, SLATE.b);
+    doc.setLineWidth(0.35);
+    doc.line(labelX, ty - 2, valX, ty - 2);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(io.fontSectionHeadingPt);
+    doc.setTextColor(NAVY.r, NAVY.g, NAVY.b);
+    doc.text(vatView.totalLabel, labelX, ty + 4);
+    doc.text(formatMoney(vatView.total), valX, ty + 4, { align: "right" });
+    doc.setTextColor(0, 0, 0);
+    doc.setFont("helvetica", "normal");
+    y += boxH + 6;
+    vatView.notes.forEach((note) => {
+      doc.setFontSize(io.fontTablePt);
+      const noteLines: string[] = doc.splitTextToSize(note, contentW);
+      y = ensureSpace(doc, y, noteLines.length * 4 + 4, io.marginMm);
+      doc.text(noteLines, left, y);
+      y += noteLines.length * 4;
+    });
+    y += 4;
+  } else if (io.showInvoiceSummary) {
     const boxW = 82;
     const boxX = right - boxW;
     const discountAmt = Number(sale.discount) || 0;
