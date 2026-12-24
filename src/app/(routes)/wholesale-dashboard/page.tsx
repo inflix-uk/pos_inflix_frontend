@@ -6,6 +6,8 @@ import { Loader2, RefreshCw } from "lucide-react";
 import { useSalesDashboard } from "../sales-dashboard/hooks/useSalesDashboard";
 import { CartTaxConfigProvider, useCartTaxConfig } from "../sales-dashboard/components/CartTaxSlotContext";
 import { useDefaultCartTax } from "./hooks/useDefaultCartTax";
+import { useSaleVat } from "../sales-dashboard/hooks/useSaleVat";
+import { useSalesVatSettings } from "../sales-dashboard/hooks/useSalesVatSettings";
 import { useInventoryProductsForSales } from "../sales-dashboard/hooks/useInventoryProductsForSales";
 import { useSalesItemTypeahead } from "../sales-dashboard/hooks/useSalesItemTypeahead";
 import {
@@ -33,7 +35,7 @@ import { useInvoiceDate, invoiceDateToOccurredAt } from "./components/InvoiceDat
 import { emitInventoryEvent } from "@/lib/inventoryEvents";
 import { openCashDrawer } from "@/services/printService";
 import type { CartLineItem } from "../sales-dashboard/types";
-import { salesApi, formatAddressForInvoice, type SaleItemRecord } from "../sales-dashboard/service/salesApi";
+import { salesApi, formatAddressForInvoice, type SaleItemPayload, type SaleItemRecord } from "../sales-dashboard/service/salesApi";
 import { customerApi } from "../peoples/customers/service/customerApi";
 import { supplierApi } from "../peoples/suppliers/service/supplierApi";
 import { AddCustomerModal } from "../peoples/customers/components";
@@ -194,6 +196,45 @@ function loadDraftCustomer(): AccountForSale | null {
  } catch {
  return null;
  }
+}
+
+/**
+ * Cart lines as saved on the sale. With VAT, a line whose units have different prices becomes one
+ * line per price, so the invoice adds up to what was charged.
+ */
+function cartToSaleItems(cart: CartLineItem[], vatOn: boolean): SaleItemPayload[] {
+ return cart.flatMap((i) => {
+ const cost = i.unit_cost_at_sale;
+ const item: SaleItemPayload = {
+ sku: i.sku,
+ name: i.name,
+ price: parsePrice(i.price),
+ quantity: i.quantity,
+ unit: i.unit,
+ serialNumbers: i.serialNumbers,
+ serialColours: i.serialColours,
+ grade: i.grade,
+ brand: i.brand,
+ colour: i.colour,
+ brandModel: i.brandModel,
+ capacity: i.capacity,
+ unit_cost_at_sale: typeof cost === "number" && !Number.isNaN(cost) && cost >= 0 ? cost : 0,
+ purchaseId: i.purchaseId,
+ purchaseItemId: i.purchaseItemId,
+ cost_missing: i.cost_missing,
+ };
+ if (!vatOn) return [item];
+ item.vatScheme = i.vatScheme;
+ item.vatRate = i.vatRate;
+ const serials = i.serialNumbers ?? [];
+ if (serials.length === 0 || serials.length !== i.quantity) return [item];
+ const byPrice = new Map<number, string[]>();
+ for (const s of serials) {
+  const price = parsePrice(i.serialPrices?.[s] ?? i.price);
+  byPrice.set(price, [...(byPrice.get(price) ?? []), s]);
+ }
+ return [...byPrice].map(([price, own]) => ({ ...item, price, serialNumbers: own, quantity: own.length }));
+ });
 }
 
 const Page = () => {
@@ -725,9 +766,9 @@ const Page = () => {
  removeLine,
  clearCart,
  replaceCart,
- subtotal,
- tax,
- total,
+ subtotal: cartSubtotal,
+ tax: cartTaxAmount,
+ total: cartTotal,
  paymentModalOpen,
  openPaymentModal,
  closePaymentModal,
@@ -742,6 +783,13 @@ const Page = () => {
  categoriesOverride: categoryNames.length > 0 ? categoryNames : null,
  blockNegativeStock,
  });
+
+ const { vatOn, pricesInclude } = useSalesVatSettings(orderWriter.salesVat === true);
+ const cartItems = useMemo(() => cartToSaleItems(cart, vatOn), [cart, vatOn]);
+ const saleVat = useSaleVat(cartItems, { enabled: vatOn, pricesInclude });
+ const subtotal = saleVat.result?.subtotal ?? cartSubtotal;
+ const tax = saleVat.result?.tax ?? cartTaxAmount;
+ const total = saleVat.result?.total ?? cartTotal;
 
  const cartRef = useRef(cart);
  cartRef.current = cart;
@@ -1464,9 +1512,11 @@ const Page = () => {
    }
    openPaymentModal();
    }}
-   payDisabled={!canComplete}
+   payDisabled={!canComplete || saleVat.loading}
    payDisabledLabel={
-   completeDisabledReason === "no_customer"
+   canComplete && saleVat.loading
+   ? "Working out VAT…"
+   : completeDisabledReason === "no_customer"
    ? "Select customer to continue"
    : "Add items to continue"
    }
@@ -1477,6 +1527,17 @@ const Page = () => {
    primaryButtonLabel={retailModeEnabled ? "Pay" : "Complete order"}
    onHold={retailModeEnabled ? handleSaveDraft : undefined}
    categoryVariantSlugOrderByCategoryId={categoryVariantSlugOrderByCategoryId}
+   vat={
+   vatOn
+   ? {
+     pricesInclude,
+     treatmentsFor: saleVat.treatmentsFor,
+     marginAllowedFor: saleVat.marginAllowedFor,
+     onChange: (lineIndex, t) =>
+     replaceCart(cart.map((l, i) => (i === lineIndex ? { ...l, vatScheme: t.scheme, vatRate: t.rate } : l))),
+    }
+   : undefined
+   }
   />
   )}
   </div>
@@ -1523,29 +1584,7 @@ const Page = () => {
   }
   }
   const createOrderStart = performance.now();
-  const items = cart.map((i) => {
-  const cost = i.unit_cost_at_sale;
-  const unit_cost_at_sale =
-  typeof cost === "number" && !Number.isNaN(cost) && cost >= 0 ? cost : 0;
-  return {
-  sku: i.sku,
-  name: i.name,
-  price: parsePrice(i.price),
-  quantity: i.quantity,
-  unit: i.unit,
-  serialNumbers: i.serialNumbers,
-  serialColours: i.serialColours,
-  grade: i.grade,
-  brand: i.brand,
-  colour: i.colour,
-  brandModel: i.brandModel,
-  capacity: i.capacity,
-  unit_cost_at_sale,
-  purchaseId: i.purchaseId,
-  purchaseItemId: i.purchaseItemId,
-  cost_missing: i.cost_missing,
-  };
-  });
+  const items = saleVat.saleItems;
   const paymentMethod = derivePaymentMethod(details.payments);
   const payload = {
   type: "wholesale" as const,
@@ -1664,7 +1703,10 @@ const Page = () => {
    colour: i.colour,
    brandModel: i.brandModel,
    capacity: i.capacity,
+   vatScheme: i.vatScheme,
+   vatRate: i.vatRate,
   })),
+  ...(vatOn ? { vat: { applied: true, pricesInclude } } : {}),
   subtotal,
   tax,
   discount: details.discount,

@@ -11,6 +11,7 @@ import {
  updateSalesHideSuppliers,
  type GeneralSettingsData,
 } from "./service/generalSettingsApi";
+import { SalesVatCard } from "./SalesVatCard";
 import { customerApi } from "../../peoples/customers/service/customerApi";
 import { supplierApi } from "../../peoples/suppliers/service/supplierApi";
 import type { Customer } from "../../peoples/customers/types";
@@ -311,6 +312,8 @@ export default function SalesSettingsPage() {
  </div>
  </div>
  )}
+
+ {canManage && <SalesVatCard onMessage={setMessage} />}
 
  <div className="max-w-xl bg-white rounded-lg shadow-sm border border-gray-200 p-6">
  <h2 className="text-lg font-medium text-gray-800 mb-4">Default Sales Account auto-select</h2>

@@ -934,7 +934,7 @@ function SaleDetailView({ sale }: { sale: SaleRecord }) {
  <div className="w-64 space-y-1 text-sm">
   <div className="flex justify-between">
   <span className="text-gray-500">Subtotal</span>
-  <span className="text-gray-900">{formatCurrency(sale.subtotal)}</span>
+  <span className="text-gray-900">{formatCurrency(sale.vat?.applied ? sale.total : sale.subtotal)}</span>
   </div>
   {(sale.discount ?? 0) > 0 && (
   <div className="flex justify-between">
@@ -943,12 +943,12 @@ function SaleDetailView({ sale }: { sale: SaleRecord }) {
   </div>
   )}
   <div className="flex justify-between">
-  <span className="text-gray-500">Tax</span>
+  <span className="text-gray-500">{sale.vat?.applied ? "Includes VAT" : "Tax"}</span>
   <span className="text-gray-900">{formatCurrency(sale.tax)}</span>
   </div>
   <div className="flex justify-between border-t border-gray-200 pt-1 font-semibold">
   <span className="text-gray-700">Total</span>
-  <span className="text-gray-900">{formatCurrency(sale.total)}</span>
+  <span className="text-gray-900">{formatCurrency(sale.vat?.applied ? sale.total - (sale.discount ?? 0) : sale.total)}</span>
   </div>
   {sale.payments && (sale.payments.cash || sale.payments.card || sale.payments.bank || sale.payments.credit) && (
   <div className="mt-2 space-y-1 border-t border-gray-200 pt-2">

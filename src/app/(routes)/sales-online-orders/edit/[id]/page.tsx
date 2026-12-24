@@ -27,6 +27,7 @@ import { usePermissionsContext } from "@/contexts/PermissionsContext";
 import type { CartLineItem } from "../../../sales-dashboard/types";
 import type { POSProduct } from "../../../sales-dashboard/types";
 import { useInventoryProductsForSales } from "../../../sales-dashboard/hooks/useInventoryProductsForSales";
+import { useSaleVat } from "../../../sales-dashboard/hooks/useSaleVat";
 import { categoryApi } from "../../../inventory/category/service/categoryApi";
 
 const parsePrice = (priceStr: string): number => {
@@ -48,6 +49,8 @@ function toItemPayload(item: SaleItemRecord): SaleItemPayload {
  colour: item.colour,
  brandModel: item.brandModel,
  capacity: item.capacity,
+ vatScheme: item.vatScheme,
+ vatRate: item.vatRate,
  };
 }
 
@@ -65,6 +68,8 @@ function toCartLineItem(item: SaleItemPayload): CartLineItem {
  colour: item.colour,
  brandModel: item.brandModel,
  capacity: item.capacity,
+ vatScheme: item.vatScheme,
+ vatRate: item.vatRate,
  };
 }
 
@@ -214,14 +219,18 @@ export default function EditSalePage() {
 
  const cartLineItems: CartLineItem[] = items.map(toCartLineItem);
  const cartItemCount = items.reduce((sum, i) => sum + i.quantity, 0);
- const subtotal = items.reduce((sum, i) => sum + i.price * i.quantity, 0);
  const originalDiscount = sale?.discount ?? 0;
  const originalTax = sale?.tax ?? 0;
  const discount = originalDiscount;
- const tax = originalTax;
+ /** A sale made with VAT keeps it, on the price basis it was sold on, even if the setting changed since. */
+ const vatOn = sale?.vat?.applied === true;
+ const pricesInclude = sale?.vat?.pricesInclude !== false;
+ const saleVat = useSaleVat(items, { enabled: vatOn, pricesInclude, soldItems: sale?.items });
+ const subtotal = saleVat.result?.subtotal ?? items.reduce((sum, i) => sum + i.price * i.quantity, 0);
+ const tax = saleVat.result?.tax ?? originalTax;
  // Sale `total` is before discount everywhere (backend ledger, payment modal, invoice print all
  // subtract `discount` themselves); taking it off here too deducted the discount twice.
- const total = Math.max(0, subtotal + tax);
+ const total = saleVat.result?.total ?? Math.max(0, subtotal + tax);
 
  const addToCart = useCallback((product: POSProduct, qty = 1) => {
  const price = parsePrice(product.price);
@@ -234,7 +243,8 @@ export default function EditSalePage() {
  if (isSerialItem && prev.some((i) => (i.serialNumbers ?? []).includes(serial))) {
  return prev;
  }
- const existing = prev.find((i) => i.sku === product.sku);
+ // With VAT, an added unit gets its own line: it may not have the VAT treatment of the units already sold.
+ const existing = isSerialItem && vatOn ? undefined : prev.find((i) => i.sku === product.sku);
  if (existing) {
  return prev.map((i) => {
   if (i.sku !== product.sku) return i;
@@ -264,7 +274,7 @@ export default function EditSalePage() {
  },
  ];
  });
- }, []);
+ }, [vatOn]);
 
  const addManualItem = useCallback((name: string, priceStr: string, quantity: number) => {
  const price = parseFloat(priceStr.replace(/[^0-9.-]/g, "")) || 0;
@@ -393,7 +403,7 @@ export default function EditSalePage() {
  setSaveError(null);
  try {
  await salesApi.updateSale(sale._id, {
- items,
+ items: saleVat.saleItems,
  subtotal,
  tax,
  total,
@@ -407,7 +417,7 @@ export default function EditSalePage() {
  } finally {
  setSaving(false);
  }
- }, [sale, items, subtotal, tax, total, discount, note, router]);
+ }, [sale, items, saleVat.saleItems, subtotal, tax, total, discount, note, router]);
 
  const handlePaymentComplete = useCallback(
  async (details: WholesalePaymentDetails) => {
@@ -416,7 +426,7 @@ export default function EditSalePage() {
  setSaveError(null);
  try {
  await salesApi.updateSale(sale._id, {
-  items,
+  items: saleVat.saleItems,
   subtotal,
   tax,
   total,
@@ -438,7 +448,7 @@ export default function EditSalePage() {
  setSaving(false);
  }
  },
- [sale, items, subtotal, tax, total, discount, note, selectedCustomer, router]
+ [sale, items, saleVat.saleItems, subtotal, tax, total, discount, note, selectedCustomer, router]
  );
 
  const categories = React.useMemo(() => {
@@ -764,7 +774,8 @@ export default function EditSalePage() {
    createdAt: sale.createdAt,
    customerName: sale.customerName,
    customerAddress: formatCustomerAddressForInvoice(sale),
-   items: items.map((i) => ({ name: i.name, sku: i.sku, price: i.price, quantity: i.quantity, unit: i.unit, serialNumbers: i.serialNumbers, grade: i.grade })),
+   items: items.map((i) => ({ name: i.name, sku: i.sku, price: i.price, quantity: i.quantity, unit: i.unit, serialNumbers: i.serialNumbers, grade: i.grade, vatScheme: i.vatScheme, vatRate: i.vatRate })),
+   vat: sale.vat,
    subtotal,
    tax,
    discount,
@@ -796,7 +807,8 @@ export default function EditSalePage() {
    createdAt: sale.createdAt,
    customerName: sale.customerName,
    customerAddress: formatCustomerAddressForInvoice(sale),
-   items: items.map((i) => ({ name: i.name, sku: i.sku, price: i.price, quantity: i.quantity, unit: i.unit, serialNumbers: i.serialNumbers, grade: i.grade })),
+   items: items.map((i) => ({ name: i.name, sku: i.sku, price: i.price, quantity: i.quantity, unit: i.unit, serialNumbers: i.serialNumbers, grade: i.grade, vatScheme: i.vatScheme, vatRate: i.vatRate })),
+   vat: sale.vat,
    subtotal,
    tax,
    discount,
@@ -909,7 +921,7 @@ export default function EditSalePage() {
   onRemove={removeLine}
   onClear={clearCart}
   onPay={save}
-  payDisabled={saving || items.length === 0 || !!sale?.hasReturn}
+  payDisabled={saving || saleVat.loading || items.length === 0 || !!sale?.hasReturn}
   payDisabledLabel={
   sale?.hasReturn ? "Sale has been returned—editing disabled" : items.length === 0 ? "Add at least one item" : saving ? "Saving…" : undefined
   }
@@ -917,6 +929,17 @@ export default function EditSalePage() {
   collapsibleLines
   showItemsSummaryAndDetail
   primaryButtonLabel={saving ? "Saving…" : "Save changes"}
+  vat={
+   vatOn
+   ? {
+     pricesInclude,
+     treatmentsFor: saleVat.treatmentsFor,
+     marginAllowedFor: saleVat.marginAllowedFor,
+     onChange: (lineIndex, t) =>
+     setItems((prev) => prev.map((l, i) => (i === lineIndex ? { ...l, vatScheme: t.scheme, vatRate: t.rate } : l))),
+    }
+   : undefined
+  }
   />
   </div>
   </div>

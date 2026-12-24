@@ -52,6 +52,8 @@ export interface OrderWriter {
   id: string,
   payload: CreateSalePayload,
  ) => Promise<CreateSaleResponse>;
+ /** Charge VAT when the shop has it on in Settings → Sales. Normal sales only: invoices have their own tax. */
+ salesVat?: boolean;
  /** Queue the saved sale / invoice PDF for delivery from the connected WhatsApp. */
  sendWhatsapp: (
   id: string,
@@ -67,6 +69,7 @@ const DEFAULT_WRITER: OrderWriter = {
  checkReference: (reference, signal) => salesApi.checkReference(reference, signal),
  sendWhatsapp: (id, payload) => salesApi.sendSaleWhatsapp(id, payload),
  enableDrafts: true,
+ salesVat: true,
 };
 
 const OrderWriterContext = createContext<OrderWriter>(DEFAULT_WRITER);

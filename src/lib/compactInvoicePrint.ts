@@ -8,6 +8,7 @@
 import { jsPDF } from "jspdf";
 import QRCode from "qrcode";
 import { mergeInvoicePdfPrintOptions } from "./invoicePdfPrintOptions";
+import { resolveVatNumber, vatInvoiceView } from "./vatInvoice";
 import {
   formatDateShort,
   getLocationHeaderLines,
@@ -73,7 +74,12 @@ export async function buildCompactInvoicePdf(
   location?: LocationForHeader | null,
   variantAttributeSlugsOrderBySku: Record<string, string[]> = {}
 ): Promise<string> {
-  const io = mergeInvoicePdfPrintOptions(settings.notesTerms.invoicePdfPrint);
+  const vatView = vatInvoiceView(sale, resolveVatNumber(location, settings.about));
+  const io = {
+    ...mergeInvoicePdfPrintOptions(settings.notesTerms.invoicePdfPrint),
+    // A VAT invoice has to show these whatever the layout settings say.
+    ...(vatView ? { showBillTo: true, showItemsSummary: true, showInvoiceSummary: true } : {}),
+  };
   const doc = new jsPDF({ unit: "mm", format: "a4" });
   const left = MARGIN;
   const right = PAGE_W - MARGIN;
@@ -98,6 +104,9 @@ export async function buildCompactInvoicePdf(
   const addressLines = location
     ? getLocationHeaderLines(location)
     : (settings.about.companyAddress || "").split("\n").map((l) => l.trim()).filter(Boolean);
+  const showsHeaderName = !(io.showLogo && settings.about.logo) && io.showCompanyName;
+  if (vatView && !showsHeaderName) addressLines.unshift(headerName);
+  if (vatView?.vatNumber) addressLines.push(`VAT no. ${vatView.vatNumber}`);
 
   let leftY = MARGIN;
   let logoRendered = false;
@@ -149,7 +158,7 @@ export async function buildCompactInvoicePdf(
     }
   }
   const titleRight = qrDrawn ? right - qrMm - 3 : right;
-  const titleText = settings.about.invoicePdfTitle || "Dispatch Note";
+  const titleText = vatView?.title || settings.about.invoicePdfTitle || "Dispatch Note";
   doc.setFont("helvetica", "bold");
   doc.setFontSize(13);
   doc.setTextColor(...INK);
@@ -158,7 +167,7 @@ export async function buildCompactInvoicePdf(
   doc.setFontSize(8.5);
   doc.setTextColor(...MUTED);
   doc.text(`Ref: ${sale.reference}`, titleRight, MARGIN + 9.5, { align: "right" });
-  doc.text(`Date: ${formatDate(sale.createdAt)}`, titleRight, MARGIN + 13.5, { align: "right" });
+  doc.text(`${vatView?.isVatInvoice ? "Date / tax point" : "Date"}: ${formatDate(sale.createdAt)}`, titleRight, MARGIN + 13.5, { align: "right" });
 
   y = Math.max(leftY, MARGIN + (qrDrawn ? qrMm : 14)) + 2;
   rule(doc, left, right, y);
@@ -196,8 +205,9 @@ export async function buildCompactInvoicePdf(
   const colNum = left + 1.5;
   const colItem = left + 8;
   const colAmount = right - 1.5;
-  const colUnit = right - 26;
-  const colQty = right - 46;
+  const colVat = right - 24;
+  const colUnit = right - (vatView ? 38 : 26);
+  const colQty = right - (vatView ? 58 : 46);
   const itemTextW = colQty - colItem - 6;
   const rowH = 4.8;
 
@@ -211,6 +221,7 @@ export async function buildCompactInvoicePdf(
     doc.text("Item", colItem, y);
     doc.text("Qty", colQty, y, { align: "right" });
     doc.text("Unit price", colUnit, y, { align: "right" });
+    if (vatView) doc.text("VAT", colVat, y, { align: "right" });
     doc.text("Amount", colAmount, y, { align: "right" });
     doc.setFont("helvetica", "normal");
     doc.setTextColor(...INK);
@@ -231,8 +242,10 @@ export async function buildCompactInvoicePdf(
       doc.text(String(idx + 1), colNum, y);
       doc.text(fit(doc, invoiceItemsSummaryLine(item, slugOrder), itemTextW), colItem, y);
       doc.text(String(item.quantity), colQty, y, { align: "right" });
-      doc.text(formatMoney(item.price), colUnit, y, { align: "right" });
-      doc.text(formatMoney(item.price * item.quantity), colAmount, y, { align: "right" });
+      const vatLine = vatView?.lines[idx];
+      doc.text(formatMoney(vatLine ? vatLine.unit : item.price), colUnit, y, { align: "right" });
+      if (vatLine) doc.text(vatLine.rate, colVat, y, { align: "right" });
+      doc.text(formatMoney(vatLine ? vatLine.amount : item.price * item.quantity), colAmount, y, { align: "right" });
       y += rowH;
     });
     y -= 1.6;
@@ -240,9 +253,9 @@ export async function buildCompactInvoicePdf(
     y += 4.4;
     doc.setFont("helvetica", "bold");
     doc.setFontSize(9.5);
-    doc.text("Total", colItem, y);
+    doc.text(vatView ? vatView.subtotalLabel : "Total", colItem, y);
     doc.text(String(totalQty), colQty, y, { align: "right" });
-    doc.text(formatMoney(sale.subtotal), colAmount, y, { align: "right" });
+    doc.text(formatMoney(vatView ? vatView.subtotal : sale.subtotal), colAmount, y, { align: "right" });
     doc.setFont("helvetica", "normal");
     y += 6;
   }
@@ -263,7 +276,11 @@ export async function buildCompactInvoicePdf(
   const summary: SummaryRow[] = [];
   const discountAmt = Number(sale.discount) || 0;
   const invoiceTotal = (Number(sale.total) || 0) - discountAmt;
-  if (io.showInvoiceSummary) {
+  if (vatView) {
+    summary.push({ label: vatView.subtotalLabel, value: formatMoney(vatView.subtotal) });
+    vatView.rows.forEach(({ label, value }) => summary.push({ label, value: formatMoney(value) }));
+    summary.push({ label: vatView.totalLabel, value: formatMoney(vatView.total), strong: true, ruleAbove: true });
+  } else if (io.showInvoiceSummary) {
     if (discountAmt > 0) {
       summary.push({ label: "Subtotal", value: formatMoney(sale.subtotal) });
       const discLabel =
@@ -337,6 +354,15 @@ export async function buildCompactInvoicePdf(
     y = Math.max(top + paymentLines.length * 4 + 4.2, sy) + 2;
   }
 
+  vatView?.notes.forEach((note) => {
+    ensure(5);
+    doc.setFontSize(8);
+    doc.setTextColor(...MUTED);
+    doc.text(fit(doc, note, width), left, y);
+    doc.setTextColor(...INK);
+    y += 6;
+  });
+
   // ---------- Serial details ----------
   const hasSerials = sale.items.some((i) => i.serialNumbers && i.serialNumbers.length > 0);
   if (io.showSerialDetails && hasSerials) {
@@ -366,7 +392,7 @@ export async function buildCompactInvoicePdf(
     serialHeader();
     doc.setFontSize(8.5);
     let rowNum = 0;
-    sale.items.forEach((item) => {
+    sale.items.forEach((item, itemIdx) => {
       if (!item.serialNumbers || item.serialNumbers.length === 0) return;
       const slugOrder = item.sku ? variantAttributeSlugsOrderBySku[item.sku] : undefined;
       item.serialNumbers.forEach((serial) => {
@@ -378,7 +404,7 @@ export async function buildCompactInvoicePdf(
         doc.text(String(rowNum), colNum, y);
         doc.text(fit(doc, String(serial), colSerialItem - colSerial - 2), colSerial, y);
         doc.text(fit(doc, invoiceSerialDetailLine(item, serial, slugOrder), colAmount - colSerialItem - 22), colSerialItem, y);
-        doc.text(formatMoney(item.price), colAmount, y, { align: "right" });
+        doc.text(formatMoney(vatView ? vatView.lines[itemIdx].unit : item.price), colAmount, y, { align: "right" });
         y += serialRowH;
       });
     });

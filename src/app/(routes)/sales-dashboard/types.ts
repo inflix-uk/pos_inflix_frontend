@@ -1,7 +1,11 @@
 import type { ReactNode } from "react";
+import type { VatScheme } from "@/lib/saleVat";
 
 /** Single line in the POS cart */
 export interface CartLineItem {
+ /** VAT treatment picked by staff; unset = use the tax option on the purchase. */
+ vatScheme?: VatScheme;
+ vatRate?: number;
  sku: string;
  name: string;
  price: string;  // e.g. "£10.00"

@@ -81,6 +81,33 @@ export async function updateSalesHideSuppliers(body: {
  return res.json();
 }
 
+export interface SalesVatSettings {
+ vatRegistered: boolean;
+ /** True when prices already include VAT; false when VAT is added on top. */
+ vatPricesInclude: boolean;
+ vatNumber: string;
+}
+
+/** Readable by anyone who can sell, unlike the full general settings. */
+export async function getSalesVat(): Promise<{ success: boolean; data?: SalesVatSettings; message?: string }> {
+ const res = await fetch(`${API_URL}/api/settings/general/sales-vat`, {
+  method: "GET",
+  headers: getAuthHeaders(),
+ });
+ return res.json();
+}
+
+export async function updateSalesVat(
+ body: SalesVatSettings
+): Promise<{ success: boolean; data?: SalesVatSettings; message?: string }> {
+ const res = await fetch(`${API_URL}/api/settings/general/sales-vat`, {
+  method: "PUT",
+  headers: getAuthHeaders(),
+  body: JSON.stringify(body),
+ });
+ return res.json();
+}
+
 export async function updateNegativeStock(body: {
  allowNegativeStock: boolean;
 }): Promise<{

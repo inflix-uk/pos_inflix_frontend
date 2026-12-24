@@ -718,7 +718,7 @@ function InvoicePreviewModal({
   <div className="space-y-1.5 text-sm">
   <div className="flex justify-between">
   <span className="text-gray-500">Subtotal</span>
-  <span className="text-gray-900">{formatMoney(sale.subtotal)}</span>
+  <span className="text-gray-900">{formatMoney(sale.vat?.applied ? sale.total : sale.subtotal)}</span>
   </div>
   {(sale.discount ?? 0) > 0 && (
   <div className="flex justify-between">
@@ -732,7 +732,7 @@ function InvoicePreviewModal({
   </div>
   )}
   <div className="flex justify-between">
-  <span className="text-gray-500">Tax</span>
+  <span className="text-gray-500">{sale.vat?.applied ? "Includes VAT" : "Tax"}</span>
   <span className="text-gray-900">{formatMoney(sale.tax)}</span>
   </div>
   <div className="flex justify-between border-t border-gray-200 pt-2 mt-1 text-base font-semibold">
@@ -870,7 +870,10 @@ const Page = () => {
  colour: i.colour,
  brandModel: i.brandModel,
  capacity: i.capacity,
+ vatScheme: i.vatScheme,
+ vatRate: i.vatRate,
  })),
+ vat: s.vat,
  subtotal: s.subtotal,
  tax: s.tax,
  discount: s.discount,

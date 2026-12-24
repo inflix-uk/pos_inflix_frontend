@@ -1,3 +1,4 @@
+import type { SaleVatSnapshot, VatScheme } from "@/lib/saleVat";
 import type { WhatsappEnqueueResult } from "../../settings/whatsapp/service/whatsappApi";
 
 /** Line item for a saved sale */
@@ -20,6 +21,9 @@ export interface SaleItemPayload {
  purchaseId?: string;
  purchaseItemId?: string;
  cost_missing?: boolean;
+ /** VAT treatment; only sent when the shop charges VAT on sales. */
+ vatScheme?: VatScheme;
+ vatRate?: number;
 }
 
 /** Payment breakdown (amount per method) */
@@ -168,6 +172,10 @@ export interface SaleItemRecord {
  colour?: string;
  brandModel?: string;
  capacity?: string;
+ vatScheme?: VatScheme;
+ vatRate?: number;
+ /** VAT in this line after the sale discount. */
+ vatAmount?: number;
 }
 
 /** Customer address (from populated customerId) */
@@ -243,6 +251,8 @@ export interface SaleRecord {
  /** True when at least one sales return is linked to this invoice */
  hasReturn?: boolean;
  note?: string;
+ /** Only on sales made while the shop charged VAT. */
+ vat?: SaleVatSnapshot;
 }
 
 /** Format address object to multi-line string for invoice (accepts any address-like object) */
