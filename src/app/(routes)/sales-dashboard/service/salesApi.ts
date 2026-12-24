@@ -133,6 +133,42 @@ export function primeSerialCache(
  });
 }
 
+/** Serials per lookup request: keeps each one well inside its timeout. */
+const SERIALS_PER_REQUEST = 500;
+
+function chunksOf<T>(list: T[], size: number): T[][] {
+ const out: T[][] = [];
+ for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
+ return out;
+}
+
+export interface BatchSerialResult {
+ serial: string;
+ status: "in_stock" | "already_sold" | "returned_to_supplier" | "not_found";
+ product?: {
+  sku: string;
+  name: string;
+  price: number;
+  category: string;
+  brand: string;
+  serial: string;
+  grade?: string;
+  colour?: string;
+  brandModel?: string;
+  capacity?: string;
+  purchaseDate?: string | null;
+  unitCost?: number | null;
+  purchaseId?: string;
+  purchaseItemId?: string;
+ };
+ soldInfo?: { reference?: string; customerName?: string };
+}
+
+export interface BatchSerialLookupResponse {
+ success: boolean;
+ data: { results: BatchSerialResult[] };
+}
+
 const getAuthHeaders = (): HeadersInit => {
  const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
  return {
@@ -140,6 +176,34 @@ const getAuthHeaders = (): HeadersInit => {
   ...(token ? { Authorization: `Bearer ${token}` } : {}),
  };
 };
+
+async function fetchInStockSerials(serials: string[], pricingGroupId?: string | null): Promise<BatchSerialLookupResponse> {
+ const body: { serials: string[]; pricingGroupId?: string } = { serials };
+ if (pricingGroupId) body.pricingGroupId = pricingGroupId;
+ const controller = new AbortController();
+ const timeoutId = setTimeout(() => controller.abort(), 15000);
+ let response: Response;
+ try {
+  response = await fetch(`${API_BASE_URL}/purchases/find-in-stock-serials`, {
+   method: "POST",
+   headers: getAuthHeaders(),
+   body: JSON.stringify(body),
+   signal: controller.signal,
+  });
+ } catch (err) {
+  if (err instanceof DOMException && err.name === "AbortError") {
+   throw new Error("Batch serial lookup timed out — try again");
+  }
+  throw err;
+ } finally {
+  clearTimeout(timeoutId);
+ }
+ if (!response.ok) {
+  const err = await response.json().catch(() => ({}));
+  throw new Error(err.message || "Batch lookup failed");
+ }
+ return response.json();
+}
 
 export interface ItemTaxInfo {
  taxId: string;
@@ -684,58 +748,16 @@ export const salesApi = {
   serialLookupCache.clear();
  },
 
- /** Batch find in-stock products by serial/IMEI (one request for many serials). Use for bulk add. Optional pricingGroupId for customer group price. */
- getFindInStockSerialsBatch: async (serials: string[], pricingGroupId?: string | null): Promise<{
-  success: boolean;
-  data: {
-   results: Array<{
-    serial: string;
-    status: "in_stock" | "already_sold" | "returned_to_supplier" | "not_found";
-    product?: {
-     sku: string;
-     name: string;
-     price: number;
-     category: string;
-     brand: string;
-     serial: string;
-     grade?: string;
-     colour?: string;
-     brandModel?: string;
-     capacity?: string;
-     purchaseDate?: string | null;
-     unitCost?: number | null;
-     purchaseId?: string;
-     purchaseItemId?: string;
-    };
-    soldInfo?: { reference?: string; customerName?: string };
-   }>;
-  };
- }> => {
-  const body: { serials: string[]; pricingGroupId?: string } = { serials };
-  if (pricingGroupId) body.pricingGroupId = pricingGroupId;
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 15000);
-  let response: Response;
-  try {
-   response = await fetch(`${API_BASE_URL}/purchases/find-in-stock-serials`, {
-    method: "POST",
-    headers: getAuthHeaders(),
-    body: JSON.stringify(body),
-    signal: controller.signal,
-   });
-  } catch (err) {
-   if (err instanceof DOMException && err.name === "AbortError") {
-    throw new Error("Batch serial lookup timed out — try again");
-   }
-   throw err;
-  } finally {
-   clearTimeout(timeoutId);
+ /** Batch find in-stock products by serial/IMEI. Use for bulk add. Long lists go out in several requests; if any of
+  * them fails the whole lookup throws, so callers never mistake part of the list for all of it.
+  * Optional pricingGroupId for customer group price. */
+ getFindInStockSerialsBatch: async (serials: string[], pricingGroupId?: string | null): Promise<BatchSerialLookupResponse> => {
+  const results: BatchSerialResult[] = [];
+  for (const chunk of chunksOf(serials, SERIALS_PER_REQUEST)) {
+   const res = await fetchInStockSerials(chunk, pricingGroupId);
+   results.push(...(res.data?.results ?? []));
   }
-  if (!response.ok) {
-   const err = await response.json().catch(() => ({}));
-   throw new Error(err.message || "Batch lookup failed");
-  }
-  return response.json();
+  return { success: true, data: { results } };
  },
 
  /** Tax option (Settings → Tax) chosen on the purchase: per IMEI for serial items, per purchase line otherwise. */
@@ -749,13 +771,24 @@ export const salesApi = {
    serials: Record<string, ItemTaxInfo | null>;
   };
  }> => {
-  const response = await fetch(`${API_BASE_URL}/purchases/item-taxes`, {
-   method: "POST",
-   headers: getAuthHeaders(),
-   body: JSON.stringify(body),
-  });
-  if (!response.ok) throw new Error("Failed to load tax options");
-  return response.json();
+  const items: Record<string, ItemTaxInfo | null> = {};
+  const serials: Record<string, ItemTaxInfo | null> = {};
+  const requests = [
+   ...chunksOf(body.serials ?? [], SERIALS_PER_REQUEST).map((chunk) => ({ serials: chunk })),
+   ...chunksOf(body.items ?? [], SERIALS_PER_REQUEST).map((chunk) => ({ items: chunk })),
+  ];
+  for (const request of requests) {
+   const response = await fetch(`${API_BASE_URL}/purchases/item-taxes`, {
+    method: "POST",
+    headers: getAuthHeaders(),
+    body: JSON.stringify(request),
+   });
+   if (!response.ok) throw new Error("Failed to load tax options");
+   const { data } = await response.json();
+   Object.assign(items, data?.items);
+   Object.assign(serials, data?.serials);
+  }
+  return { success: true, data: { items, serials } };
  },
 
  /** Look up product by SKU or barcode from the Product table (for POS when not in inventory list). Optional pricingGroupId for customer group price. */
