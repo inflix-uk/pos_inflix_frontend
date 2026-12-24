@@ -1,19 +1,35 @@
 "use client";
 
 import React, { useState, useMemo } from "react";
-import { X, Loader2, FileUp, CheckCircle, AlertCircle } from "lucide-react";
-import { salesApi, primeSerialCache } from "../../sales-dashboard/service/salesApi";
+import { X, Loader2, FileUp, AlertCircle } from "lucide-react";
+import { salesApi, primeSerialCache, type BatchSerialResult } from "../../sales-dashboard/service/salesApi";
 import type { POSProduct } from "../../sales-dashboard/types";
 
-function parseSerials(text: string): string[] {
- const raw = text
- .split(/[\n,\s]+/)
- .map((s) => s.trim())
- .filter(Boolean);
- return [...new Set(raw)];
+// Picked up when copying from WhatsApp or Excel. The backend strips them too (serialUtil.js),
+// so they must go here as well or its answers can't be matched to what was pasted.
+const INVISIBLE_CHARS = /[\u200B-\u200D\u2060\uFEFF\u00AD]/g;
+
+function parseSerials(text: string): { serials: string[]; repeated: number } {
+ const raw = text.replace(INVISIBLE_CHARS, "").split(/[\n,\s]+/).filter(Boolean);
+ const serials = [...new Set(raw)];
+ return { serials, repeated: raw.length - serials.length };
 }
 
-export type BulkImeiResult = "added" | "duplicate_in_paste" | "already_in_cart" | "already_sold" | "returned_to_supplier" | "not_found";
+type SkipReason = "already_in_cart" | "already_sold" | "returned_to_supplier" | "not_found" | "not_checked";
+
+const REASON_LABELS: Record<SkipReason, string> = {
+ already_in_cart: "Already in cart",
+ already_sold: "Already sold",
+ returned_to_supplier: "Returned to supplier",
+ not_found: "Not in stock / unknown",
+ not_checked: "Not checked",
+};
+
+interface SkippedSerial {
+ serial: string;
+ reason: SkipReason;
+ detail?: string;
+}
 
 interface BulkImeiDrawerProps {
  isOpen: boolean;
@@ -34,22 +50,9 @@ export function BulkImeiDrawer({
 }: BulkImeiDrawerProps) {
  const [imeisList, setImeisList] = useState("");
  const [adding, setAdding] = useState(false);
- const [lastResult, setLastResult] = useState<{
- added: number;
- skipped: { reason: BulkImeiResult; count: number; examples: string[] }[];
- } | null>(null);
+ const [lastResult, setLastResult] = useState<{ added: number; skipped: SkippedSerial[] } | null>(null);
 
- const serials = useMemo(() => parseSerials(imeisList), [imeisList]);
- const duplicateInPaste = useMemo(() => {
- const seen = new Set<string>();
- const dupes: string[] = [];
- const raw = imeisList.split(/[\n,\s]+/).map((s) => s.trim()).filter(Boolean);
- for (const s of raw) {
- if (seen.has(s)) dupes.push(s);
- else seen.add(s);
- }
- return dupes;
- }, [imeisList]);
+ const { serials, repeated } = useMemo(() => parseSerials(imeisList), [imeisList]);
 
  const handleAddItems = async () => {
  if (serials.length === 0) {
@@ -63,40 +66,24 @@ export function BulkImeiDrawer({
  setAdding(true);
  setLastResult(null);
  const toAdd: POSProduct[] = [];
- const skippedByReason: Record<BulkImeiResult, { count: number; examples: string[] }> = {
- added: { count: 0, examples: [] },
- duplicate_in_paste: { count: 0, examples: [] },
- already_in_cart: { count: 0, examples: [] },
- already_sold: { count: 0, examples: [] },
- returned_to_supplier: { count: 0, examples: [] },
- not_found: { count: 0, examples: [] },
- };
-
- const addExample = (reason: BulkImeiResult, serial: string) => {
- const r = skippedByReason[reason];
- if (r.examples.length < 3) r.examples.push(serial);
- r.count++;
- };
+ const outcome = new Map<string, SkippedSerial | "added">();
+ const skip = (serial: string, reason: SkipReason, detail?: string) => outcome.set(serial, { serial, reason, detail });
 
  for (const serial of serials) {
- if (duplicateInPaste.includes(serial)) {
- addExample("duplicate_in_paste", serial);
- continue;
+ if (cartSerials.has(serial)) skip(serial, "already_in_cart");
  }
- if (cartSerials.has(serial)) {
- addExample("already_in_cart", serial);
- continue;
- }
- }
-
- const serialsToLookup = serials.filter(
- (s) => !duplicateInPaste.includes(s) && !cartSerials.has(s)
- );
+ const serialsToLookup = serials.filter((s) => !cartSerials.has(s));
 
  if (serialsToLookup.length > 0) {
+ let results: BatchSerialResult[];
  try {
  const res = await salesApi.getFindInStockSerialsBatch(serialsToLookup);
- const results = res.data?.results ?? [];
+ results = res.data.results;
+ } catch {
+ setAdding(false);
+ showMessage("error", "Couldn't check the IMEIs, so none were added. Try again.");
+ return;
+ }
  primeSerialCache(results);
  for (const r of results) {
   if (r.status === "in_stock" && r.product) {
@@ -120,46 +107,38 @@ export function BulkImeiDrawer({
   purchaseId: d.purchaseId ?? undefined,
   purchaseItemId: d.purchaseItemId ?? undefined,
   });
+  outcome.set(r.serial, "added");
   } else if (r.status === "already_sold") {
-  addExample("already_sold", r.serial);
+  skip(r.serial, "already_sold", [r.soldInfo?.reference, r.soldInfo?.customerName].filter(Boolean).join(", "));
   } else if (r.status === "returned_to_supplier") {
-  addExample("returned_to_supplier", r.serial);
+  skip(r.serial, "returned_to_supplier");
   } else {
-  addExample("not_found", r.serial);
+  skip(r.serial, "not_found");
   }
- }
- } catch {
- for (const serial of serialsToLookup) {
-  addExample("not_found", serial);
- }
  }
  }
 
- if (toAdd.length > 0) {
- addBulkSerialsToCart(toAdd);
+ // Go by what was pasted, not by what came back: anything without an answer is reported too.
+ const skipped = serials.flatMap((serial): SkippedSerial[] => {
+ const o = outcome.get(serial);
+ if (o === "added") return [];
+ return [o ?? { serial, reason: "not_checked" }];
+ });
+
+ if (toAdd.length > 0) addBulkSerialsToCart(toAdd);
+ setAdding(false);
+
+ if (skipped.length === 0) {
  showMessage("success", `Added ${toAdd.length} item${toAdd.length === 1 ? "" : "s"} to cart.`);
  setImeisList("");
- setLastResult({ added: toAdd.length, skipped: [] });
- setAdding(false);
  onClose();
  return;
  }
 
- const skipped = (
- ["duplicate_in_paste", "already_in_cart", "already_sold", "returned_to_supplier", "not_found"] as BulkImeiResult[]
- )
- .filter((r) => skippedByReason[r].count > 0)
- .map((reason) => ({
- reason,
- count: skippedByReason[reason].count,
- examples: skippedByReason[reason].examples,
- }));
-
+ // Stay open with only the IMEIs that still need attention.
+ setImeisList(skipped.map((s) => s.serial).join("\n"));
  setLastResult({ added: toAdd.length, skipped });
- setAdding(false);
- if (toAdd.length === 0 && skipped.length > 0) {
- showMessage("error", "No items could be added. Check the summary below.");
- }
+ showMessage("error", `Added ${toAdd.length} of ${serials.length}. ${skipped.length} not added: check the list.`);
  };
 
  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -180,15 +159,6 @@ export function BulkImeiDrawer({
  setLastResult(null);
  onClose();
  }
- };
-
- const reasonLabels: Record<BulkImeiResult, string> = {
- added: "Added",
- duplicate_in_paste: "Duplicate in paste",
- already_in_cart: "Already in cart",
- already_sold: "Already sold",
- returned_to_supplier: "Returned to supplier",
- not_found: "Not in stock / unknown",
  };
 
  if (!isOpen) return null;
@@ -229,7 +199,7 @@ export function BulkImeiDrawer({
   id="bulk-imeis-paste"
   value={imeisList}
   onChange={(e) => setImeisList(e.target.value)}
-  placeholder="Paste or type one per line (or comma-separated). Duplicates in the list are ignored."
+  placeholder="Paste or type one per line (or comma-separated). Repeats are added once."
   rows={12}
   className="w-full rounded-xl border border-gray-300 px-4 py-3 text-gray-900 placeholder-gray-400 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 resize-y min-h-[240px] font-mono text-sm"
   disabled={adding || disabled}
@@ -237,8 +207,8 @@ export function BulkImeiDrawer({
   />
   <p id="bulk-imeis-count" className="mt-1 text-sm text-gray-500">
   {serials.length} unique serial(s)
-  {duplicateInPaste.length > 0 && (
-  <span className="text-neutral-600 ml-1">· {duplicateInPaste.length} duplicate(s) in paste</span>
+  {repeated > 0 && (
+  <span className="text-neutral-600 ml-1">· {repeated} repeated, counted once</span>
   )}
   </p>
   </div>
@@ -252,25 +222,25 @@ export function BulkImeiDrawer({
   </div>
 
   {lastResult && (
-  <div className="rounded-xl border border-gray-200 bg-gray-50 p-4 space-y-3">
-  <h3 className="text-sm font-semibold text-gray-900">Result</h3>
-  <div className="flex flex-wrap items-center gap-4">
-  {lastResult.added > 0 && (
-   <span className="inline-flex items-center gap-1.5 text-green-700">
-   <CheckCircle className="h-4 w-4" />
-   Added {lastResult.added}
+  <div role="alert" className="rounded-xl border border-red-300 bg-red-50 p-4 space-y-3">
+  <h3 className="flex items-center gap-1.5 text-sm font-semibold text-red-800">
+  <AlertCircle className="h-4 w-4 shrink-0" aria-hidden />
+  {lastResult.skipped.length} not added to the cart
+  </h3>
+  <p className="text-sm text-gray-700">
+  {lastResult.added > 0 ? `${lastResult.added} added. ` : ""}The ones below are not on this order. They are still in the box above so you can fix them and try again.
+  </p>
+  <ul className="max-h-60 overflow-y-auto divide-y divide-red-100 rounded-lg border border-red-200 bg-white text-sm">
+  {lastResult.skipped.map(({ serial, reason, detail }) => (
+   <li key={serial} className="flex items-baseline justify-between gap-3 px-3 py-1.5">
+   <span className="font-mono text-gray-900 break-all">{serial}</span>
+   <span className="text-right text-gray-600">
+   {REASON_LABELS[reason]}
+   {detail ? ` (${detail})` : ""}
    </span>
-  )}
-  {lastResult.skipped.map(({ reason, count, examples }) => (
-   <span key={reason} className="inline-flex items-center gap-1.5 text-neutral-700">
-   <AlertCircle className="h-4 w-4" />
-   {reasonLabels[reason]}: {count}
-   {examples.length > 0 && (
-   <span className="text-gray-500 font-mono text-xs">e.g. {examples.slice(0, 2).join(", ")}</span>
-   )}
-   </span>
+   </li>
   ))}
-  </div>
+  </ul>
   </div>
   )}
  </div>
