@@ -74,6 +74,11 @@ function productModelString(p: { brandModel?: string }): string {
  return "";
 }
 
+/** A line with an agreed price only takes units that cost the same; others get their own line. */
+function acceptsUnitAt(line: CartLineItem, price: string): boolean {
+ return !line.priceAgreed || parsePrice(line.price) === parsePrice(price);
+}
+
 /** First serial's price from line (one price per variant; no recent-inventory rule). */
 function firstSerialPrice(line: CartLineItem): string {
  const prices = line.serialPrices ?? {};
@@ -326,7 +331,7 @@ export const useSalesDashboard = (options?: {
    }
    const existingBySku = prev.find((i) => i.sku === product.sku);
    // For serial items: merge into same variant (any price); line price = recent-inventory price by date
-   const existingByVariant = isSerialItem ? prev.find((i) => serialVariantMergeKey(i) === serialVariantMergeKey(product)) : null;
+   const existingByVariant = isSerialItem ? prev.find((i) => serialVariantMergeKey(i) === serialVariantMergeKey(product) && acceptsUnitAt(i, product.price)) : null;
    const existing = isSerialItem ? existingByVariant : existingBySku;
    if (existing) {
     if (isSerialItem) {
@@ -381,7 +386,7 @@ export const useSalesDashboard = (options?: {
          baseSerials.length > 0 || newSerials.length > 0
           ? [...baseSerials, ...newSerials]
           : undefined,
-        price: product.price,
+        price: i.priceAgreed ? i.price : product.price,
        }
       : i
     );
@@ -551,7 +556,7 @@ export const useSalesDashboard = (options?: {
     const existingByVariantSamePrice = next.find(
      (i) => serialVariantMergeKey(i) === serialVariantMergeKey(line) && i.price === line.price
     );
-    const existingByVariant = next.find((i) => serialVariantMergeKey(i) === serialVariantMergeKey(line));
+    const existingByVariant = next.find((i) => serialVariantMergeKey(i) === serialVariantMergeKey(line) && acceptsUnitAt(i, line.price));
     const existing = existingByVariantSamePrice ?? existingByVariant ?? null;
     if (existing) {
      const mergedSerials = [...(existing.serialNumbers ?? []), ...(line.serialNumbers ?? [])];
@@ -685,6 +690,7 @@ export const useSalesDashboard = (options?: {
      result.push({
       ...i,
       price,
+      priceAgreed: true,
       ...(serials.length > 0 ? { serialPrices } : {}),
      });
      continue;
@@ -725,6 +731,7 @@ export const useSalesDashboard = (options?: {
        serialBrandModels: oneModels,
        quantity: 1,
        price,
+       priceAgreed: true,
       });
      } else {
       // One serial: keep serialPrices in sync so Serial items details matches line price
@@ -732,11 +739,12 @@ export const useSalesDashboard = (options?: {
       result.push({
        ...i,
        price,
+       priceAgreed: true,
        ...(only ? { serialPrices: { [only]: price } } : {}),
       });
      }
     } else {
-     result.push(serial == null ? { ...i, price } : i);
+     result.push(serial == null ? { ...i, price, priceAgreed: true } : i);
     }
    }
    // When variant + sku + price match, merge back: combine serials into one line (not sku+price alone)
@@ -768,6 +776,7 @@ export const useSalesDashboard = (options?: {
        : undefined;
      const mergedLine: CartLineItem = {
       ...first,
+      priceAgreed: lines.some((l) => l.priceAgreed),
       serialNumbers: allSerials,
       quantity: lines.reduce((s, l) => s + l.quantity, 0),
       serialColours: Object.keys(mergedSerialColours).length > 0 ? mergedSerialColours : undefined,

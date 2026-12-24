@@ -9,6 +9,8 @@ export interface CartLineItem {
  sku: string;
  name: string;
  price: string;  // e.g. "£10.00"
+ /** Staff typed this line's price (or it was saved on the invoice being edited): never replace it with a list price. */
+ priceAgreed?: boolean;
  quantity: number;
  unit?: string;
  /** Serial numbers for this line (e.g. one per unit for serialized products) */
