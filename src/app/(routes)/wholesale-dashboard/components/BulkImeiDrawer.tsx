@@ -37,6 +37,8 @@ interface BulkImeiDrawerProps {
  addBulkSerialsToCart: (products: POSProduct[]) => void;
  showMessage: (type: "success" | "error", text: string) => void;
  cartSerials?: Set<string>;
+ /** Selected customer's price group, so bulk units get the same price as scanned ones. */
+ pricingGroupId?: string;
  disabled?: boolean;
 }
 
@@ -46,6 +48,7 @@ export function BulkImeiDrawer({
  addBulkSerialsToCart,
  showMessage,
  cartSerials = new Set(),
+ pricingGroupId,
  disabled = false,
 }: BulkImeiDrawerProps) {
  const [imeisList, setImeisList] = useState("");
@@ -77,7 +80,7 @@ export function BulkImeiDrawer({
  if (serialsToLookup.length > 0) {
  let results: BatchSerialResult[];
  try {
- const res = await salesApi.getFindInStockSerialsBatch(serialsToLookup);
+ const res = await salesApi.getFindInStockSerialsBatch(serialsToLookup, pricingGroupId);
  results = res.data.results;
  } catch {
  setAdding(false);

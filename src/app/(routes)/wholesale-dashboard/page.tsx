@@ -140,6 +140,7 @@ function invoiceItemToCartLine(item: SaleItemRecord): CartLineItem {
   sku: item.sku,
   name: item.name,
   price: typeof item.price === "number" ? item.price.toFixed(2) : String(item.price),
+  priceAgreed: true,
   quantity: item.quantity,
   unit: item.unit,
   serialNumbers: item.serialNumbers,
@@ -156,12 +157,13 @@ function invoiceItemToCartLine(item: SaleItemRecord): CartLineItem {
  };
 }
 
-/** Align cart line / per-serial prices with current inventory list (e.g. after pricing group or rate list change). */
+/** Align cart line / per-serial prices with current inventory list (e.g. after pricing group or rate list change). Agreed prices stay. */
 function syncCartLinePricesFromInventory(
  lines: CartLineItem[],
  inventory: Array<{ sku: string; serialNumber?: string; price: string }>
 ): CartLineItem[] {
  return lines.map((line) => {
+ if (line.priceAgreed) return line;
  const serials = line.serialNumbers ?? [];
  if (serials.length > 0) {
  const sp = { ...(line.serialPrices ?? {}) };
@@ -199,8 +201,8 @@ function loadDraftCustomer(): AccountForSale | null {
 }
 
 /**
- * Cart lines as saved on the sale. With VAT, a line whose units have different prices becomes one
- * line per price, so the invoice adds up to what was charged.
+ * Cart lines as saved on the sale. A line whose units have different prices becomes one line per
+ * price, so the invoice adds up to what was charged.
  */
 function cartToSaleItems(cart: CartLineItem[], vatOn: boolean): SaleItemPayload[] {
  return cart.flatMap((i) => {
@@ -223,9 +225,10 @@ function cartToSaleItems(cart: CartLineItem[], vatOn: boolean): SaleItemPayload[
  purchaseItemId: i.purchaseItemId,
  cost_missing: i.cost_missing,
  };
- if (!vatOn) return [item];
+ if (vatOn) {
  item.vatScheme = i.vatScheme;
  item.vatRate = i.vatRate;
+ }
  const serials = i.serialNumbers ?? [];
  if (serials.length === 0 || serials.length !== i.quantity) return [item];
  const byPrice = new Map<number, string[]>();
@@ -1791,6 +1794,7 @@ const Page = () => {
  addBulkSerialsToCart={addBulkSerialsToCart}
  showMessage={showMessage}
  cartSerials={cartSerials}
+ pricingGroupId={customerPricingGroupId}
  disabled={!selectedCustomer}
  />
 

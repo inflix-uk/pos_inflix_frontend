@@ -256,6 +256,8 @@ const SummaryTableRow: React.FC<{
  if (!editingQty) setQtyInput(String(item.quantity));
  }, [item.quantity, editingQty]);
  const commitPrice = () => {
+ // Leaving the field without typing is not a price change.
+ if (!editingPrice) return;
  setEditingPrice(false);
  const num = parseFloat(priceInput.replace(/[^0-9.-]/g, ""));
  if (!isNaN(num) && num >= 0 && onUpdatePrice) {
@@ -404,6 +406,8 @@ const SerialDetailRateCell: React.FC<{
  if (!editingPrice) setPriceInput(parsePriceDisplay(row.rate));
  }, [row.rate, editingPrice]);
  const commitPrice = () => {
+ // Leaving the field without typing is not a price change.
+ if (!editingPrice) return;
  setEditingPrice(false);
  const num = parseFloat(priceInput.replace(/[^0-9.-]/g, ""));
  if (!isNaN(num) && num >= 0 && onUpdatePrice) {
@@ -532,6 +536,8 @@ const CartLineRow: React.FC<CartLineRowProps> = ({
  }, [item.price, editingPrice]);
 
  const commitPrice = () => {
+ // Leaving the field without typing is not a price change.
+ if (!editingPrice) return;
  setEditingPrice(false);
  const num = parseFloat(priceInput.replace(/[^0-9.-]/g, ""));
  if (!isNaN(num) && num >= 0 && onUpdatePrice) {
